@@ -54,14 +54,16 @@
      cobertura y su ingreso anual. */
   function personas(d) {
     var list = Array.isArray(d.personas) && d.personas.length ? d.personas : [{ titular: true, taxes: true, cobertura: true }];
-    return list.map(function (p) {
+    return list.map(function (p, idx) {
       var name = p.titular ? upper(val(d.nombres) + " " + val(d.apellidos)) : upper(p.nombre);
       return {
         name: name, first: p.titular ? (first(d.nombres) || "Titular") : first(p.nombre),
         titular: !!p.titular, taxes: !!p.taxes, cobertura: !!p.cobertura,
         ingreso: U.moneyNumber(p.ingreso), parentesco: val(p.parentesco),
         dependiente: typeof p.dependiente === "boolean" ? p.dependiente : null,
-        estatus: val(p.estatus), estatusOtro: val(p.estatusOtro), sexo: val(p.sexo)
+        estatus: val(p.estatus), estatusOtro: val(p.estatusOtro), sexo: val(p.sexo),
+        /* el lugar en d.personas y el código Q propio */
+        idx: idx, codigoQ: val(p.codigoQ)
       };
     }).filter(function (p) { return p.titular || p.name; }).map(function (p, i) { p.pos = i; return p; });
   }
@@ -640,9 +642,9 @@
     var agentIni = upper(d.agenteIni || d.ini) || "XX";
     /* Si la aplicación la procesó un colaborador, sus iniciales van delante. */
     var col = upper(d.reportPrefix);
-    return reportPeople(d).map(function (r) {
+    return reportLines(d).map(function (r) {
       var dd = val(r.compania) ? Object.assign({}, d, { compania: r.compania }) : d;
-      var s = reportCode(d) + " - " + (r.name || "Apellido, Nombre") + " - " + reportProcess(dd) + " - " +
+      var s = r.code + " - " + (r.name || "Apellido, Nombre") + " - " + reportProcess(dd) + " - " +
               (d.canal || "Call") + " (" + agentIni + ")";
       if (r.delta) { s += " " + r.delta; }
       return col ? col + ": " + s : s;
@@ -659,13 +661,40 @@
       ms.every(function (m) { return titularDe(d, m) === ""; });
   }
 
-  /* Una línea del reporte por grupo de cobertura, con el mismo código: la
-     del grupo del titular a su nombre, la de otro grupo a nombre de su
-     primer miembro, y +N los demás de ese grupo. Sin grupos, una línea; si
-     el titular de la cuenta no aplica (o, en la cancelación, no está en el
-     plan), a nombre de quien tiene la póliza (el cónyuge, o el primero). */
+  /* Ni el titular ni un cónyuge tienen la cobertura (los hijos solos). En
+     la cancelación «no tenerla» es no estar en la póliza que se cancela. */
+  function soloHijos(d) {
+    var t = titularOf(d);
+    if (!t || t.cobertura) { return false; }
+    var conyuges = personas(d).filter(function (p) { return p.parentesco === "Cónyuge"; });
+    if (conyuges.some(function (p) { return p.cobertura; })) { return false; }
+    if (appEnviada(d)) { return planSpellings(d).every(function (m) { return titularDe(d, m) !== "si"; }); }
+    /* un cónyuge que sigue en el plan: es su póliza */
+    return fueraDelPlan(d) && !planSpellings(d).some(function (m) {
+      var p = personaMiembro(d, m);
+      return !!p && p.parentesco === "Cónyuge";
+    });
+  }
+
+  /* Una línea del reporte por grupo de cobertura: la del grupo del titular a
+     su nombre, la de otro grupo a nombre de su primer miembro, y +N los demás
+     de ese grupo. Sin grupos, una línea; si el titular de la cuenta no aplica
+     (o, en la cancelación, no está en el plan), a nombre de quien tiene la
+     póliza (el cónyuge, o el primero). Con los hijos solos, una línea por
+     cada uno. quien: la persona del hogar de la línea, si se sabe. */
   function reportPeople(d) {
-    var gs = reportGroups(d), t = titularOf(d);
+    var gs = reportGroups(d), t = titularOf(d), ps = personas(d), hijos = soloHijos(d);
+    /* la persona de ahora: la del reparto guardado puede traer otro código */
+    var ahora = function (p) { return p && !p.titular ? ps[p.pos] : null; };
+    if (gs.length && hijos) {
+      return [].concat.apply([], gs.map(function (g) {
+        return (esCancelacion(d) ? cancelados(d, g) : g.miembros).map(function (m) {
+          var quien = ahora(personaMiembro(d, m));
+          return { name: personZoho(d, nombreMiembro(d, m), quien), delta: "", compania: g.compania,
+                   quien: quien, first: quien ? quien.first : first(m), propio: true };
+        });
+      }));
+    }
     if (gs.length) {
       /* el grupo del titular es uno solo */
       var suyo = cualEs(gs.map(function (g) {
@@ -677,14 +706,43 @@
         var n = esCancelacion(d) ? cancelados(d, g).length : g.miembros.length;
         var mine = gi === suyo, pm = mine ? null : personaMiembro(d, g.miembros[0]);
         return { name: mine ? zohoName(d) : personZoho(d, nombreMiembro(d, g.miembros[0]), pm && !pm.titular ? pm : null),
-                 delta: n > 1 ? "+" + (n - 1) : "", compania: g.compania };
+                 delta: n > 1 ? "+" + (n - 1) : "", compania: g.compania, quien: mine ? t : ahora(pm) };
+      });
+    }
+    if (hijos && conCobertura(d).length) {
+      return conCobertura(d).map(function (p) {
+        return { name: personZoho(d, p.name, p), delta: "", quien: p, first: p.first, propio: true };
       });
     }
     if ((pideCobertura(d) && t && !t.cobertura) || fueraDelPlan(d)) {
       var lead = spouseInstead(d) || conCobertura(d)[0];
-      if (lead) { return [{ name: personZoho(d, lead.name, lead), delta: memberDelta(d) }]; }
+      if (lead) { return [{ name: personZoho(d, lead.name, lead), delta: memberDelta(d), quien: lead }]; }
     }
-    return [{ name: zohoName(d), delta: memberDelta(d) }];
+    return [{ name: zohoName(d), delta: memberDelta(d), quien: t }];
+  }
+
+  /* el código Q propio de una persona del hogar; New o Sin Code si así se escribe */
+  function codigoDe(p) {
+    var s = upper(p.codigoQ);
+    if (s === "NEW") { return "New"; }
+    if (/^SIN ?(CODE|C[OÓ]DIGO)?$/.test(s)) { return "Sin Code"; }
+    s = s.replace(/^Q/, "").replace(/[^0-9A-Z]/g, "");
+    return s ? "Q" + s : "";
+  }
+
+  /* Las líneas del reporte, con su código: el propio de la persona o, si no
+     lo tiene, el del caso. Con los hijos solos el número del titular no es
+     de ellos: sin el suyo sale QXXXX (o New / Sin Code si así está el caso).
+     idx: el lugar de la persona en d.personas, o -1. */
+  function reportLines(d) {
+    var O = outcomeOf(d);
+    if (!O.report || (d.line === "mc" && O.id === "sincambio")) { return []; }
+    return reportPeople(d).map(function (r) {
+      var q = r.quien, suyo = q && !q.titular ? codigoDe(q) : "";
+      var code = suyo || (r.propio && d.codigoTipo !== "New" && d.codigoTipo !== "Sin Code" ? "QXXXX" : reportCode(d));
+      return { code: code, name: r.name, delta: r.delta, compania: r.compania,
+               idx: q ? q.idx : -1, first: r.first, propio: !!r.propio };
+    });
   }
 
   /* --------------------------------------------------------------- nota -- */
@@ -1412,6 +1470,20 @@
 
   var GIFT = "🎁";
 
+  /* De quiénes es el seguro, cuando a quien se saluda no tiene la cobertura
+     (los hijos sin sus padres, o se cancela solo a otros del hogar): "Ana,
+     Luis e Ines". Vacío: el SMS dice «su seguro». */
+  function deQuienes(d, en) {
+    var t = titularOf(d);
+    if (!t || t.cobertura || spouseInstead(d)) { return ""; }
+    var ns = conCobertura(d).map(function (p) { return p.first; });
+    if (ns.length < 2) { return ns[0] || ""; }
+    var last = ns[ns.length - 1];
+    /* «e» antes del sonido i: "e Ines", "e Hilda" */
+    var y = en ? " and " : (/^h?[ií](?![aeoáéó])/i.test(last) ? " e " : " y ");
+    return ns.slice(0, -1).join(", ") + y + last;
+  }
+
   /* SMS de una app de Obamacare enviada, con el formato de la agencia en
      español o en inglés (d.idioma). Lo firma quien habló con el cliente, con
      su teléfono directo y el de la oficina. */
@@ -1422,10 +1494,11 @@
     var y = val(d.anio) ? " " + val(d.anio) : "", carrier = carrierName("oc", d.compania);
     var plan = planText(d, en), ef = U.parseDate(d.efectiva), pay = U.parseMoney(d.prima);
     var firma = U.titleCase(d.firmaNombre), direct = val(d.firmaTel), tel = val(d.telefono);
-    var lines = [], each = primaGrupos(d, en);
+    var lines = [], each = primaGrupos(d, en), ellos = deQuienes(d, en);
     if (en) {
-      var what = { renovacion: "We have renewed your" + y + " health insurance", cambio: "We have updated your" + y + " health insurance" }[G.v] ||
-                 "We have completed your" + y + " health insurance enrollment";
+      var your = (ellos ? "the" : "your") + y + " health insurance";
+      var what = ({ renovacion: "We have renewed " + your, cambio: "We have updated " + your }[G.v] ||
+                  "We have completed " + your + " enrollment") + (ellos ? " for " + ellos : "");
       lines.push("Dear " + (name || "client") + ":");
       lines.push("We are " + office + ". " + what + (carrier ? " with " + carrier : "") + ".");
       if (plan) { lines.push("Plan: " + plan); }
@@ -1437,10 +1510,11 @@
       if (tel) { lines.push("Office: " + tel); }
       lines.push(GIFT + " For every 4 people you refer to us, you get a GIFT CARD!");
     } else {
-      var accion = { renovacion: "Hemos renovado su seguro de salud", cambio: "Hemos actualizado su seguro de salud" }[G.v] ||
-                   "Hemos completado su inscripción al seguro de salud";
+      var su = ellos ? "el" : "su";
+      var accion = { renovacion: "Hemos renovado " + su + " seguro de salud", cambio: "Hemos actualizado " + su + " seguro de salud" }[G.v] ||
+                   "Hemos completado " + (ellos ? "la" : "su") + " inscripción al seguro de salud";
       lines.push(estimado(d) + (name || "cliente") + ": Somos " + office + ". " +
-                 accion + y + (carrier ? " con " + carrier : "") + ".");
+                 accion + y + (ellos ? " de " + ellos : "") + (carrier ? " con " + carrier : "") + ".");
       if (plan) { lines.push("Plan: " + plan); }
       if (ef) { lines.push("Inicio: " + ef); }
       if (pay) { lines.push("Premium: " + pay + "/mes" + each); }
@@ -1571,7 +1645,9 @@
         parts.push("Gracias por su tiempo. Le cotizamos " + (carrier || plan ? "el plan " + [carrier, plan].filter(Boolean).join(" ") : what) + (pay ? " por " + pay + " al mes" : "") + ". Avísenos si desea continuar con la aplicación.");
         break;
       case "cancelada":
-        parts.push((what.charAt(0).toUpperCase() + what.slice(1)) + (carrier ? " con " + carrier : "") + " quedó cancelado según lo solicitado.");
+        var ellos = d.line === "oc" ? deQuienes(d) : "";
+        var cancelado = ellos ? "el seguro de Obamacare" + y + " de " + ellos : what;
+        parts.push((cancelado.charAt(0).toUpperCase() + cancelado.slice(1)) + (carrier ? " con " + carrier : "") + " quedó cancelado según lo solicitado.");
         break;
     }
 
@@ -1878,7 +1954,11 @@
     var noChange = d.line === "mc" && O.id === "sincambio";
     if (noChange && !val(d.plan)) { w.push("Reporte: falta el nombre del plan."); }
     if (O.report && !noChange) {
-      if (d.codigoTipo === "Q" && !val(d.codigoQ)) { w.push("Reporte: falta el código Q del cliente."); }
+      var lineas = reportLines(d);
+      if (d.codigoTipo === "Q" && !val(d.codigoQ) && lineas.some(function (r) { return !r.propio && r.code === "QXXXX"; })) {
+        w.push("Reporte: falta el código Q del cliente.");
+      }
+      lineas.forEach(function (r) { if (r.propio && r.code === "QXXXX") { w.push("Reporte: falta el código Q de " + r.first + "."); } });
       if (!val(d.compania)) { w.push("Reporte: falta la compañía."); }
       if (!val(d.anio)) { w.push("Reporte: falta el año del plan."); }
     }
@@ -2137,6 +2217,7 @@
 
   var api = {
     changeSheet: changeSheet,
+    reportLines: reportLines,
     docConflicts: docConflicts,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,

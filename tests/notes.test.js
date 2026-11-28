@@ -1918,12 +1918,13 @@ test("grupos: My Plans & Programs lleva al titular y el nombre de pila de cada m
   assert.equal(nameOf(madre({ grupos: [] }), "plans"), "Luna Paz, Marisol - OC_My Plans & Programs Ambetter 2027 JAN");
 });
 
-test("grupos: una línea del reporte por grupo, con el mismo código y la persona de cada grupo", () => {
+test("grupos: una línea del reporte por grupo, con la persona de cada grupo", () => {
+  /* los hijos solos tienen su propio código: sin él, QXXXX y no el de la titular */
   assert.equal(N.buildReport(hijos()), [
-    "Q1234 - Mendez Rivas, Lucia - App OC Ambetter 2027 - Call (LI)",
-    "Q1234 - Mendez Rivas, Tomas Andres - App OC Ambetter 2027 - Call (LI)",
-    "Q1234 - Mendez Rivas Jr, Pedro - App OC Ambetter 2027 - Call (LI)",
-    "Q1234 - Mendez Rivas, Ines - App OC Ambetter 2027 - Call (LI)"
+    "QXXXX - Mendez Rivas, Lucia - App OC Ambetter 2027 - Call (LI)",
+    "QXXXX - Mendez Rivas, Tomas Andres - App OC Ambetter 2027 - Call (LI)",
+    "QXXXX - Mendez Rivas Jr, Pedro - App OC Ambetter 2027 - Call (LI)",
+    "QXXXX - Mendez Rivas, Ines - App OC Ambetter 2027 - Call (LI)"
   ].join("\n"));
   assert.equal(N.buildReport(madre({ reportPrefix: "DI" })), [
     "DI: Q5678 - Vega Luna, Andres - App OC Ambetter 2027 - Call (LI)",
@@ -1961,7 +1962,7 @@ test("titular que no aplica: los archivos con su nombre; el reporte, a nombre de
   const uno = hijos({ grupos: [{ plan: "Everyday Bronze", prima: "$0.00", miembros: ["LUCIA MENDEZ RIVAS"] }],
     personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "LUCIA MENDEZ RIVAS", parentesco: "Hijo/a", taxes: true, cobertura: true }] });
   assert.equal(nameOf(uno, "plans"), "Mendez Rivas, Rosalba - OC_My Plans & Programs Ambetter 2027 JAN");
-  assert.equal(N.buildReport(uno), "Q1234 - Mendez Rivas, Lucia - App OC Ambetter 2027 - Call (LI)");
+  assert.equal(N.buildReport(uno), "QXXXX - Mendez Rivas, Lucia - App OC Ambetter 2027 - Call (LI)");
 });
 
 test("titular que no aplica con su cónyuge que sí: los documentos van a nombre del cónyuge", () => {
@@ -2175,7 +2176,7 @@ test("grupos: cada miembro es la persona del hogar que más se le parece, y cada
   assert.equal(plans(nora), "Kent, Nora Lee_Nora");
   /* la forma de la hija es suya aunque sea el nombre exacto de la titular que no aplica */
   const sofia = app("ANA", "LUNA", [tit(false), p("ANA SOFIA LUNA", true), p("LUIS LUNA", true)], [g(["ANA LUNA", "LUIS LUNA"])]);
-  assert.equal(N.buildReport(sofia), "Q5678 - Luna, Ana Sofia - App OC Ambetter 2027 - Call (LI) +1");
+  assert.equal(N.buildReport(sofia), "QXXXX - Luna, Ana Sofia - App OC Ambetter 2027 - Call (LI)\nQXXXX - Luna, Luis - App OC Ambetter 2027 - Call (LI)");
   /* quien solo tiene el nombre de pila en el hogar es el miembro aunque My Plans le ponga JR */
   const pedroJr = app("PEDRO", "", [tit(true), p("LUZ RUIZ", true)], [g(["PEDRO RUIZ JR"]), g(["LUZ RUIZ"], "OSCAR")]);
   assert.equal(plans(pedroJr), "Pedro_Luz");
@@ -2249,7 +2250,7 @@ test("sí/no de un documento: guarda lo de antes y no pisa lo cambiado a mano", 
 
 test("apellidos de otra persona: los de My Plans & Programs, no el único apellido del titular", () => {
   assert.deepEqual(reportNames(hijos({ apellidos: "RIVAS" })), ["Mendez Rivas, Lucia", "Mendez Rivas, Tomas Andres", "Mendez Rivas Jr, Pedro", "Mendez Rivas, Ines"]);
-  assert.deepEqual(reportNames(hijos({ apellidos: "RIVAS", grupos: [] })), ["Mendez Rivas, Lucia"]);
+  assert.deepEqual(reportNames(hijos({ apellidos: "RIVAS", grupos: [] })), ["Mendez Rivas, Lucia", "Mendez Rivas, Tomas Andres", "Mendez Rivas Jr, Pedro", "Mendez Rivas, Ines"]);
   /* el titular en Zoho con un apellido y en My Plans & Programs con dos */
   const m = madre({ apellidos: "LUNA", titularPlan: "MARISOL LUNA PAZ" });
   assert.deepEqual(reportNames(m), ["Vega Luna, Andres", "Luna, Marisol"]);
@@ -2366,7 +2367,8 @@ test("cancelación sin la titular en ningún plan: con un solo plan, la línea v
   const uno = caso(["BRUNO PARDO"]);
   assert.equal(line(uno), "Pardo, Bruno");
   assert.match(N.buildNote(uno), /Miembros en la cancelación: 1 \(Bruno\)\./);
-  assert.equal(line(caso(["BRUNO PARDO", "ELIAN PARDO", "DARIO PARDO"])), "Pardo, Bruno +2");
+  /* con varios hijos, una línea cada uno */
+  assert.deepEqual(reportNames(caso(["BRUNO PARDO", "ELIAN PARDO", "DARIO PARDO"])), ["Pardo, Bruno", "Pardo, Elian", "Pardo, Dario"]);
   assert.equal(nameOf(uno, "plans"), "Pardo, Nadia - OC_My Plans & Programs FB 2027 JAN CANCELLED");
   /* la titular en el plan, aunque siga en la póliza, conserva su línea */
   const enPlan = make({ line: "oc", outcome: "cancelada", codigoQ: "5678", compania: "FLORIDA BLUE", anio: "2027", nombres: "NADIA", apellidos: "PARDO",
@@ -2416,4 +2418,121 @@ test("otro cliente: la terminación trae solo nombres de pila", () => {
   const fuera = X.extract(page.replace("Ramiro     Menu", "Nadia     Menu"), "document.pdf", "oc");
   assert.deepEqual(held({ nombres: "BEATRIZ", apellidos: "DIAZ" }, fuera), ["otro cliente (NADIA, el caso es de BEATRIZ DIAZ)"]);
   assert.deepEqual(held({ nombres: "NADIA", apellidos: "DIAZ" }, fuera), []);
+});
+
+/* ------------------------------------ hijos sin cobertura de sus padres -- */
+
+/* Ni la titular ni un cónyuge tienen la cobertura: cada hijo lleva su línea
+   en el reporte, con su propio código Q, y el SMS los nombra. */
+const soloHijos = (codes, extra) => {
+  const kids = ["BRUNO PARDO", "ELIAN PARDO", "DARIO PARDO"];
+  const f = { nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true, taxes: true, cobertura: false }] };
+  N.mergeMembers(f, kids, true);
+  f.personas.slice(1).forEach((p, i) => { if (codes[i] !== undefined) { p.codigoQ = codes[i]; } });
+  return make(Object.assign({ line: "oc", outcome: "cancelada", gestion: "renovacion", codigoQ: "5678", compania: "FLORIDA BLUE",
+    anio: "2027", efectiva: "01/01/2027", grupos: [{ miembros: kids }] }, f, extra));
+};
+const codeWarnings = (d) => N.warnings(d, "").filter((w) => /código Q/.test(w));
+
+test("hijos solos: una línea por hijo, cada uno con su código Q; el del titular no se usa", () => {
+  const d = soloHijos(["111", "Q222", "q 333"]);
+  assert.equal(N.buildReport(d), [
+    "Q111 - Pardo, Bruno - Renew OC FB 2027_Cancelled - Call (LI)",
+    "Q222 - Pardo, Elian - Renew OC FB 2027_Cancelled - Call (LI)",
+    "Q333 - Pardo, Dario - Renew OC FB 2027_Cancelled - Call (LI)"
+  ].join("\n"));
+  assert.deepEqual(codeWarnings(d), []);
+  /* sin el código del titular tampoco falta nada */
+  assert.deepEqual(codeWarnings(soloHijos(["111", "222", "333"], { codigoQ: "" })), []);
+});
+
+test("hijos solos: al que le falta el código sale QXXXX y se avisa por su nombre", () => {
+  const d = soloHijos(["111", "", undefined]);
+  assert.deepEqual(N.buildReport(d).split("\n").map((l) => l.split(" - ")[0]), ["Q111", "QXXXX", "QXXXX"]);
+  assert.deepEqual(codeWarnings(d), ["Reporte: falta el código Q de Elian.", "Reporte: falta el código Q de Dario."]);
+});
+
+test("hijos solos: New y Sin Code, del hijo o del caso", () => {
+  const codes = (d) => N.buildReport(d).split("\n").map((l) => l.split(" - ")[0]);
+  assert.deepEqual(codes(soloHijos(["new", "sin code", "333"])), ["New", "Sin Code", "Q333"]);
+  const nuevo = soloHijos(["111"], { codigoTipo: "New", codigoQ: "" });
+  assert.deepEqual(codes(nuevo), ["Q111", "New", "New"]);
+  assert.deepEqual(codeWarnings(nuevo), []);
+});
+
+test("hijos solos en la app enviada: cada línea con el código de su hijo y la compañía de su grupo", () => {
+  const personas = hijos().personas.map((p, i) => (i > 0 && i < 5 ? Object.assign({}, p, { codigoQ: String(100 + i) }) : p));
+  assert.deepEqual(N.buildReport(hijos({ personas })).split("\n").map((l) => l.split(" - ").slice(0, 2).join(" ")),
+    ["Q101 Mendez Rivas, Lucia", "Q102 Mendez Rivas, Tomas Andres", "Q103 Mendez Rivas Jr, Pedro", "Q104 Mendez Rivas, Ines"]);
+  /* dos hijos en el mismo grupo: también una línea cada uno, sin +N */
+  const dos = hijos({ personas, adicionales: "+3", grupos: [
+    { plan: "Everyday Bronze", compania: "AMBETTER", miembros: ["LUCIA MENDEZ RIVAS", "TOMAS MENDEZ RIVAS"] },
+    { plan: "Clarity Silver", compania: "MOLINA", miembros: ["PEDRO MENDEZ RIVAS JR", "INES MENDEZ RIVAS"] }
+  ] });
+  assert.deepEqual(N.buildReport(dos).split("\n"), [
+    "Q101 - Mendez Rivas, Lucia - App OC Ambetter 2027 - Call (LI)",
+    "Q102 - Mendez Rivas, Tomas Andres - App OC Ambetter 2027 - Call (LI)",
+    "Q103 - Mendez Rivas Jr, Pedro - App OC Molina 2027 - Call (LI)",
+    "Q104 - Mendez Rivas, Ines - App OC Molina 2027 - Call (LI)"
+  ]);
+});
+
+test("con un padre en la póliza no se separa por hijo; el código propio se usa en su línea y si no el del caso", () => {
+  const codes = (d) => N.buildReport(d).split("\n").map((l) => l.split(" - ")[0]);
+  /* el hijo en su propio grupo, con su código; la madre con el del caso */
+  const m = madre();
+  m.personas[1].codigoQ = "999";
+  assert.deepEqual(codes(m), ["Q999", "Q5678"]);
+  assert.deepEqual(codes(madre()), ["Q5678", "Q5678"]);
+  assert.deepEqual(codeWarnings(madre()), []);
+  /* el cónyuge que aplica en lugar del titular: una sola línea */
+  const nora = { nombre: "NORA LEE KENT", parentesco: "Cónyuge", taxes: true, cobertura: true };
+  const kid = { nombre: "ANA ALVAREZ", parentesco: "Hijo/a", taxes: true, cobertura: true };
+  const titular = { titular: true, taxes: true, cobertura: false };
+  const sp = (p) => conyuge("NORA LEE KENT", { personas: [titular, p, kid] });
+  assert.equal(N.buildReport(sp(nora)).split("\n").length, 1);
+  assert.deepEqual(codes(sp(nora)), ["Q4321"]);
+  assert.deepEqual(codes(sp(Object.assign({ codigoQ: "77" }, nora))), ["Q77"]);
+  assert.deepEqual(codeWarnings(sp(nora)), []);
+  /* el cónyuge que sigue en la póliza que se cancela: es su póliza, como antes */
+  const d = soloHijos(["111", "222", "333"]);
+  d.personas.push({ nombre: "CARLOS PARDO", parentesco: "Cónyuge", taxes: true, cobertura: false });
+  d.grupos = [{ miembros: ["CARLOS PARDO", "BRUNO PARDO", "ELIAN PARDO", "DARIO PARDO"] }];
+  assert.equal(N.buildReport(d).split("\n").length, 1);
+});
+
+test("reportLines: cada línea dice de qué persona del hogar es y si lleva código propio", () => {
+  const d = soloHijos(["111"]);
+  assert.deepEqual(N.reportLines(d).map((r) => [r.idx, r.code, r.name]),
+    [[1, "Q111", "Pardo, Bruno"], [2, "QXXXX", "Pardo, Elian"], [3, "QXXXX", "Pardo, Dario"]]);
+  assert.deepEqual(N.reportLines(madre()).map((r) => [r.idx, r.code]), [[1, "Q5678"], [0, "Q5678"]]);
+  /* una persona sin nombre no corre los índices */
+  const hueco = soloHijos(["111", "222", "333"]);
+  hueco.personas.splice(1, 0, { nombre: "", taxes: true, cobertura: false });
+  assert.deepEqual(N.reportLines(hueco).map((r) => r.idx), [2, 3, 4]);
+  assert.deepEqual(N.reportLines(make({ line: "oc", outcome: "pendiente" })), []);
+});
+
+test("SMS de cancelación: nombra a quienes se cancelan cuando el titular no", () => {
+  assert.match(N.buildSms(soloHijos([])), /^Hola Nadia, .*\. El seguro de Obamacare 2027 de Bruno, Elian y Dario con FB quedó cancelado según lo solicitado\./);
+  /* «e» antes de un nombre que suena con i */
+  const ines = madre({ outcome: "cancelada", personas: [{ titular: true, taxes: true, cobertura: false },
+    { nombre: "ANDRES VEGA LUNA", taxes: true, cobertura: true }, { nombre: "INES VEGA LUNA", taxes: true, cobertura: true }] });
+  assert.match(N.buildSms(ines), / de Andres e Ines con Ambetter quedó cancelado/);
+  /* el titular que se cancela: «su seguro», como siempre */
+  assert.match(N.buildSms(madre({ outcome: "cancelada" })), /Su seguro de Obamacare 2027 con Ambetter quedó cancelado/);
+});
+
+test("SMS de app enviada: nombra a quienes tienen cobertura cuando el saludado no la tiene", () => {
+  const es = (gestion) => N.buildSms(hijos({ gestion })).split("\n")[0];
+  assert.equal(es("nueva"), "Estimado Rosalba: Somos QAgency Insurance. Hemos completado la inscripción al seguro de salud 2027 de Lucia, Tomas, Pedro e Ines con Ambetter.");
+  assert.match(es("renovacion"), /\. Hemos renovado el seguro de salud 2027 de Lucia, Tomas, Pedro e Ines con Ambetter\.$/);
+  assert.match(es("cambio"), /\. Hemos actualizado el seguro de salud 2027 de Lucia, Tomas, Pedro e Ines con Ambetter\.$/);
+  const en = (gestion) => N.buildSms(hijos({ gestion, idioma: "en" })).split("\n")[1];
+  assert.equal(en("nueva"), "We are QAgency Insurance. We have completed the 2027 health insurance enrollment for Lucia, Tomas, Pedro and Ines with Ambetter.");
+  assert.equal(en("renovacion"), "We are QAgency Insurance. We have renewed the 2027 health insurance for Lucia, Tomas, Pedro and Ines with Ambetter.");
+  assert.equal(en("cambio"), "We are QAgency Insurance. We have updated the 2027 health insurance for Lucia, Tomas, Pedro and Ines with Ambetter.");
+  /* el titular que aplica y el cónyuge que aplica en su lugar: «su», como siempre */
+  assert.match(N.buildSms(madre()), /Hemos completado su inscripción al seguro de salud 2027 con Ambetter\./);
+  assert.match(N.buildSms(conyuge("NORA LEE KENT")), /^Estimada Nora: .*Hemos completado su inscripción al seguro de salud 2027 con Florida Blue\./);
 });

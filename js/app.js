@@ -610,6 +610,13 @@
       var rel = p.titular ? "Titular" : p.parentesco;
       if (rel) { t.appendChild(el("span", "person-rel", rel)); }
       head.appendChild(t);
+      /* su código Q: se ve cuando la persona tiene su propia línea del reporte */
+      if (!p.titular && !supp) {
+        var qc = itemInput("personas", i, "codigoQ", p.codigoQ, { cls: "person-q num", ph: "Código Q", aria: "Código Q de " + personLabel(p) });
+        qc.dataset.qFor = i; qc.hidden = true;
+        qc.title = "Su código en Zoho para su línea del reporte (o New / Sin Code)";
+        head.appendChild(qc);
+      }
       var tg = el("div", "person-tags");
       if (!cancel && !supp) {
         var tx = actBtn("taxes", i, "Taxes", "tog" + (p.taxes ? " on" : ""));
@@ -680,7 +687,9 @@
   function updatePeopleSummary() {
     var sum = $("peopleSum");
     if (!sum) { return; }
-    var ps = N.personas(data());
+    var d = data(), ps = N.personas(d);
+    var conLinea = N.reportLines(d).map(function (r) { return r.idx; });
+    each(document.querySelectorAll("[data-q-for]"), function (n) { n.hidden = conLinea.indexOf(+n.dataset.qFor) < 0; });
     var firsts = function (list) { return list.map(function (p) { return p.first; }).join(", "); };
     var tax = ps.filter(function (p) { return p.taxes; }), cov = ps.filter(function (p) { return p.cobertura; });
     var inc = tax.reduce(function (s, p) { return s + (p.ingreso || 0); }, 0);
@@ -3744,10 +3753,25 @@
       setReportMsg(last.label + ": se quitó la marca.");
     }).catch(reportFail).then(function () { RP.busy = false; renderReport(); });
   }
-  /* las filas que coinciden con el caso o con lo que se escribió */
-  function caseQuery() {
-    var q = U.collapse(S.f.codigoQ).replace(/^Q/i, "");
-    return { code: S.f.codigoTipo === "Q" && q ? "Q" + q : "", name: N.zohoName(S.f) };
+  /* lo que se busca en el reporte: el código y el nombre de cada línea del
+     caso (grupos de cobertura, hijos solos); sin líneas, los del titular */
+  function caseQueries() {
+    var lineas = N.reportLines(data());
+    if (!lineas.length) {
+      var q = U.collapse(S.f.codigoQ).replace(/^Q/i, "");
+      lineas = [{ code: S.f.codigoTipo === "Q" && q ? "Q" + q : "", name: N.zohoName(S.f) }];
+    }
+    return lineas.map(function (r) { return { code: /^Q(?!XXXX)./.test(r.code) ? r.code : "", name: r.name }; })
+      .filter(function (x) { return x.code || x.name; });
+  }
+  /* las filas de todas las búsquedas, sin repetir */
+  function caseRows(queries) {
+    var seen = {};
+    return [].concat.apply([], queries.map(function (q) { return R.findRows(RP.rows, q); })).filter(function (r) {
+      var k = r.page + ":" + r.n, nueva = !seen[k];
+      seen[k] = true;
+      return nueva;
+    });
   }
   function resolveReport(matches, auto) {
     RP.preview = matches;
@@ -3761,11 +3785,11 @@
   /* al copiar el task (también con Copiar siguiente) */
   function reportFromCase() {
     if (!RP.title || RP.allow || !RP.rows.length) { return; }
-    var q = caseQuery();
-    if (!q.code && !q.name) { return; }
+    var queries = caseQueries();
+    if (!queries.length) { return; }
     /* la franja puede quedar fuera de la vista: el resultado también va en un aviso */
     RP.loud = true;
-    var rows = R.findRows(RP.rows, q);
+    var rows = caseRows(queries);
     resolveReport(rows, true);
     if (rows.length !== 1) { RP.loud = false; }
   }
