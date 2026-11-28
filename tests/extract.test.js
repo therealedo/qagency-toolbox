@@ -855,6 +855,19 @@ test("App Summary leído con OCR: la @ leída como O delante de gmail.com se rec
   assert.equal(withEmail("laura92@gmail.com"), "laura92@gmail.com");
 });
 
+/* el OCR también mete un espacio dentro del email ("ana.ruiz1 86@…") */
+test("App Summary leído con OCR: un email partido por un espacio junto a un número se une", () => {
+  const withEmail = (e) => X.extract(fixture("OC App Summary OCR").replace("«abcde   Cexample.com", e), "a.pdf", "oc").fields.clienteEmail;
+  assert.equal(withEmail("lauraramos1 86Ogmail.com"), "lauraramos186@gmail.com");
+  assert.equal(withEmail("laura.ramos 1990@gmail.com"), "laura.ramos1990@gmail.com");
+  assert.equal(withEmail("Laura1 ramos@example.com (home)"), "laura1ramos@example.com");
+  /* una frase o un teléfono delante no son parte del email */
+  assert.equal(withEmail("us at help@example.com"), "help@example.com");
+  assert.equal(withEmail("305 555 0147 laura@example.com"), "laura@example.com");
+  assert.equal(withEmail("Apt 2 laura@example.com"), "laura@example.com");
+  assert.equal(withEmail("Unit 12B laura@example.com"), "laura@example.com");
+});
+
 test("App Summary: el número gratuito del Mercado no es el teléfono del cliente", () => {
   const r = X.extract("HealthCare.gov\nReview your application\nApplication ID: 4412345678\nFull name\nBeatriz Diaz\n" +
     "Phone\n1-800-318-2596\n", "App Summary.pdf", "oc");
