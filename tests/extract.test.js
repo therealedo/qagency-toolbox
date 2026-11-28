@@ -212,6 +212,20 @@ const MC_APPS = {
   }
 };
 
+test("Devoted con médico y SEP: lee el PCP, su NPI y el motivo del SEP", () => {
+  const text = fs.readFileSync(path.join(__dirname, "fixtures", "Medicare App Devoted.txt"), "utf8")
+    .replace(/^PCP +-/m, "PCP Ramon Villar").replace(/^NPI +-/m, "NPI 1234567893")
+    .replace(/^Provider Location +-/m, "Provider Location 100 Test Ave Ste 2, Miami, FL 33100")
+    .replace(/^Pcp Is Current Patient +-/m, "Pcp Is Current Patient Yes")
+    .replace("Enrollment Period AEP", "Enrollment Period SEP: Applicant no longer meets SNP status");
+  const f = X.extract(text, "Enrollment.pdf", "mc").fields;
+  assert.equal(f.pcp, "Ramon Villar");
+  assert.equal(f.pcpId, "1234567893");
+  assert.equal(f.periodoMC, "SEP");
+  assert.equal(f.motivoSepMC, "Applicant no longer meets SNP status");
+  assert.equal(f.npn, "18765432");
+});
+
 for (const [carrier, expected] of Object.entries(MC_APPS)) {
   test("Aplicación de Medicare " + carrier + ": tipo y datos", () => {
     const text = fs.readFileSync(path.join(__dirname, "fixtures", "Medicare App " + carrier + ".txt"), "utf8");

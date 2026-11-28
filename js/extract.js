@@ -315,6 +315,9 @@
   /* El valor de "Election period": un período, no la lista de opciones
      ("ICEP/IEP  AEP  MA OEP  SEP", con la casilla dibujada) ni una frase. */
   function vPeriod(t) {
+    /* "SEP: Applicant no longer meets SNP status" (Devoted): es SEP, diga lo
+       que diga el motivo */
+    if (/^\s*SEP\s*:\s*\S/i.test(t)) { return "SEP"; }
     var c = firstCell(t);
     return periodsIn(t).length === 1 && c.length <= 40 ? periodFrom(c) : "";
   }
@@ -405,10 +408,25 @@
 
     var per = mcPeriod(doc);
     if (per) { f.periodoMC = per; }
+    if (per === "SEP") {
+      var why = doc.flat.match(/(?:election|enrollment)\s*(?:period|type)\s*:?[ \t]+SEP[ \t]*:[ \t]*([^\n]{3,120})/i);
+      if (why) { f.motivoSepMC = U.collapse(why[1]); }
+    }
 
     f.pcp = afterFirst(doc, [/Nombre del PCP/i, /\bPCP\s*name\b/i, /\bPrimary\s*care\s*(physician|provider|doctor)(\s*name)?\b/i,
       /M[eé]dico de atenci[oó]n primaria/i], vDoctor, 1);
     f.pcpId = afterFirst(doc, [/ID del PCP/i, /\bPCP\s*(ID|number|#)/i, /\bPrimary\s*Care\s*ID\b/i, /\bProvider\s*ID\b/i], vCode(4, 16), 1);
+    /* Devoted: bajo "Provider", "PCP Ramon Villar" y "NPI 1234567893" (el NPI
+       del médico; el del agente es su NPN) */
+    for (var p = 0; !f.pcp && p < doc.lines.length; p++) {
+      if (!/^\s*Provider\s*$/i.test(doc.lines[p])) { continue; }
+      var next = doc.lines.slice(p + 1, p + 6).filter(function (l) { return l.trim(); });
+      var doctor = /^\s*PCP\s+(\S.*)$/.exec(next[0] || ""), npi = /^\s*NPI\s+(\d{10})\b/.exec(next[1] || "");
+      if (doctor && vDoctor(doctor[1])) {
+        f.pcp = vDoctor(doctor[1]);
+        if (npi && !f.pcpId) { f.pcpId = npi[1]; }
+      }
+    }
 
     /* App ID: el número de confirmación o el código de la aplicación */
     f.confirmacion = afterFirst(doc, [/\bConfirmation\s*(number|#|no\.?|ID)/i, /N[uú]mero de confirmaci[oó]n/i,
