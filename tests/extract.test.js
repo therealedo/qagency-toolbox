@@ -490,6 +490,17 @@ const OC_DOCS = {
       { plan: "Clarity Silver", planId: "49004FL0010031", prima: "$45.10", compania: "AMBETTER", miembros: ["PEDRO MENDEZ RIVAS JR"] },
       { plan: "Everyday Bronze", planId: "49004FL0010002", prima: "$0.00", compania: "AMBETTER", miembros: ["INES MENDEZ RIVAS"] }
     ] } },
+  /* "You've stopped your Marketplace coverage for 2027": no se renueva. La
+     cobertura que se cancela es la de 2027 (no la de las tarjetas, 2026); la
+     madre, dueña de la cuenta, no aplica y cada hijo tiene su grupo */
+  "OC My Plans & Programs Stopped Coverage": { type: "oc_plans", net: "plans", fields: { cancelacion: "cancelled",
+    planId: "30252FL0070062", telCompania: "(800) 352-2583", prima: "$262.80", appId: "1234567890", titularCuenta: "NADIA",
+    miembros: "BRUNO PARDO\nELIAN PARDO\nDARIO PARDO", efectiva: "01/01/2027", compania: "FLORIDA BLUE", anio: "2027",
+    grupos: [
+      { plan: "", planId: "30252FL0070062", prima: "$92.10", compania: "FLORIDA BLUE", miembros: ["BRUNO PARDO"] },
+      { plan: "", planId: "30252FL0070062", prima: "$81.20", compania: "FLORIDA BLUE", miembros: ["ELIAN PARDO"] },
+      { plan: "", planId: "30252FL0070062", prima: "$89.50", compania: "FLORIDA BLUE", miembros: ["DARIO PARDO"] }
+    ] } },
   /* el titular tiene su propio grupo, después del de su hijo (un hijo
      adulto en los taxes de su madre): ella sigue siendo la titular */
   "OC My Plans & Programs Groups Owner": { type: "oc_plans", net: "plans", fields: { titularPlan: "MARISOL LUNA PAZ",
@@ -636,6 +647,28 @@ for (const [name, exp] of Object.entries(OC_DOCS)) {
     assert.equal(X.extract(fixture(name), "scan0001.pdf", "mc").type, exp.type);
   });
 }
+
+test("My Plans: la cobertura detenida se reconoce aunque el título venga partido y con apóstrofo recto", () => {
+  const text = fixture("OC My Plans & Programs Stopped Coverage").replace(/You’ve stopped your Marketplace coverage for 2027/, "You've stopped your Marketplace\ncoverage for 2027");
+  const f = X.extract(text, "document.pdf", "oc").fields;
+  assert.deepEqual([f.cancelacion, f.anio, f.efectiva], ["cancelled", "2027", "01/01/2027"]);
+  /* el menú de la izquierda entre las dos mitades del título */
+  const page = fixture("OC My Plans & Programs Stopped Coverage");
+  const title = "You’ve stopped your Marketplace coverage for 2027";
+  ["My plans &\nYou’ve stopped your Marketplace\nprograms\ncoverage for 2027",
+    "My plan profile      You’ve stopped your Marketplace\nEligibility &        coverage for 2027",
+    "You’ve stopped your Marketplace\nMy plans & programs\ncoverage for 2027"].forEach((wrapped) => {
+    const g = X.extract(page.replace(title, wrapped), "document.pdf", "oc").fields;
+    assert.deepEqual([g.cancelacion, g.anio], ["cancelled", "2027"], wrapped);
+  });
+  /* una frase condicional o sin el año no es la cancelación */
+  ["If you’ve stopped your Marketplace coverage for 2027, you can report a life change.",
+    "If you have stopped your Marketplace coverage by mistake, report a life change."].forEach((text) => {
+    assert.equal(X.extract(page.replace(title, text), "document.pdf", "oc").fields.cancelacion, undefined, text);
+  });
+  /* una página normal no es una cancelación */
+  assert.equal(X.extract(fixture("OC My Plans & Programs Groups"), "document.pdf", "oc").fields.cancelacion, undefined);
+});
 
 test("App Summary: la dirección completa aunque la ciudad venga en la línea siguiente", () => {
   const t = "HealthCare.gov\nReview your application\nReview your contact information\nFull name\nAna Torres\n" +

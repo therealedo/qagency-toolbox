@@ -817,6 +817,21 @@
     return groups.length < 2 ? [] : groups;
   }
 
+  /* El año del título "You've stopped your Marketplace coverage for 2027", o
+     "". El título puede partirse con el menú de la izquierda en medio, así que
+     se busca sin las celdas del menú; "If you've stopped…" es otra frase */
+  var STOP_MENU = /^(my plans & programs|my application)$/i;
+  function stoppedYear(doc) {
+    var main = doc.lines.map(function (l) {
+      return l.trim().split(/\s{2,}|\t/).filter(function (c) { return !PLAN_SKIP.test(c) && !STOP_MENU.test(c); }).join(" ");
+    }).join(" ").replace(/\s+/g, " ");
+    var re = /\byou(?:['’]ve| have) stopped your marketplace coverage for (20[2-4]\d)\b/ig, m;
+    while ((m = re.exec(main))) {
+      if (!/\bif $/i.test(main.slice(0, m.index))) { return m[1]; }
+    }
+    return "";
+  }
+
   function extractPlans(doc) {
     var f = {};
     var p = planAboveId(doc);
@@ -878,6 +893,11 @@
     if (st) { f.estado = { activo: "Active", pending: "Initial enrollment", pendiente: "Initial enrollment", "initial enrollment": "Initial enrollment" }[st[1].toLowerCase()] || U.titleCase(st[1]).replace("Binder", "binder"); }
     f.compania = carrierIn("oc", (f.plan || "") + "\n" + doc.flat);
     f.anio = planYear(doc) || (f.efectiva ? f.efectiva.slice(-4) : "");
+    /* "You've stopped your Marketplace coverage for 2027": no se renueva. Se
+       cancela la cobertura de ese año, que no llega a empezar (Cancelada); las
+       tarjetas de la página traen las fechas del año que termina */
+    var next = stoppedYear(doc);
+    if (next) { f.cancelacion = "cancelled"; f.anio = next; f.efectiva = "01/01/" + next; }
     if (/healthsherpa/i.test(doc.flat)) { f.plataforma = "HealthSherpa"; }
     else if (/healthcare\.gov|cuidadodesalud\.gov/i.test(doc.flat)) { f.plataforma = "MKPL"; }
     if (groups.length) { f.grupos = groups; }

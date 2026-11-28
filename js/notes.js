@@ -649,11 +649,21 @@
     }).join("\n");
   }
 
+  /* Cancelación en la que el titular de la cuenta no está en ningún plan de My
+     Plans & Programs (los hijos sin sus padres): no es su póliza */
+  function fueraDelPlan(d) {
+    var t = titularOf(d), ms = planSpellings(d), tp = words(d.titularPlan).join(" ");
+    /* la página ya dijo cuál miembro es el titular */
+    if (tp && ms.some(function (m) { return words(m).join(" ") === tp; })) { return false; }
+    return esCancelacion(d) && !!t && !t.cobertura && ms.length > 0 &&
+      ms.every(function (m) { return titularDe(d, m) === ""; });
+  }
+
   /* Una línea del reporte por grupo de cobertura, con el mismo código: la
      del grupo del titular a su nombre, la de otro grupo a nombre de su
      primer miembro, y +N los demás de ese grupo. Sin grupos, una línea; si
-     el titular de la cuenta no aplica, a nombre de quien tiene la póliza
-     (el cónyuge, o el primero que aplica). */
+     el titular de la cuenta no aplica (o, en la cancelación, no está en el
+     plan), a nombre de quien tiene la póliza (el cónyuge, o el primero). */
   function reportPeople(d) {
     var gs = reportGroups(d), t = titularOf(d);
     if (gs.length) {
@@ -670,7 +680,7 @@
                  delta: n > 1 ? "+" + (n - 1) : "", compania: g.compania };
       });
     }
-    if (pideCobertura(d) && t && !t.cobertura) {
+    if ((pideCobertura(d) && t && !t.cobertura) || fueraDelPlan(d)) {
       var lead = spouseInstead(d) || conCobertura(d)[0];
       if (lead) { return [{ name: personZoho(d, lead.name, lead), delta: memberDelta(d) }]; }
     }
@@ -837,7 +847,8 @@
 
     if (O.id === "cancelada") {
       add("Motivo", d.motivoCancel === "Otro" ? val(d.motivoOtro) || "Otro" : d.motivoCancel);
-      if (cov.length > 1) { raw("Miembros en la cancelación: " + cov.length + names(cov) + "."); }
+      /* si el titular no está en ningún plan, se nombra aunque sea uno solo */
+      if (cov.length > 1 || (cov.length && fueraDelPlan(d))) { raw("Miembros en la cancelación: " + cov.length + names(cov) + "."); }
       if (npnText(d)) { add("NPN", npnText(d)); }
       return;
     }
@@ -1845,6 +1856,10 @@
     var O = outcomeOf(d), w = [];
     if (!val(d.ini)) { w.push("Elige quién hace la nota (arriba a la derecha)."); }
     if (!val(d.nombres) && !val(d.apellidos)) { w.push("Falta el nombre del cliente."); }
+    /* My Plans & Programs solo trae el nombre de pila del titular que no aplica */
+    else if (d.line === "oc" && titularOf(d) && !titularOf(d).cobertura && !spouseInstead(d) && val(d.nombres) && !val(d.apellidos)) {
+      w.push("Falta el apellido del titular (va en el nombre de los archivos).");
+    }
     if (d.line === "oc") {
       ingresoSinContar(d).forEach(function (p) {
         w.push("El ingreso de " + p.first + " (" + moneyShort(p.ingreso) + ") no suma al hogar: un dependiente solo cuenta si tiene que declarar impuestos (más de " +
