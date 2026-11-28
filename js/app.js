@@ -129,8 +129,17 @@
     edited: freshEdited(),
     /* la hora ya se puso: "doc" con el primer documento, "user" a mano */
     horaFrom: "",
-    /* campos de MUST_CHOOSE que el agente ya eligió o confirmó */
+    /* campos de MUST_CHOOSE que el agente ya eligió o confirmó; también el
+       resultado (outcome) y el proceso de una cancelación (gestionCancel) */
     chosen: {},
+    /* el orden en que se usaron los documentos */
+    seq: 0,
+    /* el resultado y el proceso de antes de que un documento pusiera el suyo,
+       y la línea de antes de que la cambiara */
+    outcomeBase: null,
+    lineBase: "",
+    /* al volver a usar los documentos después de quitar uno */
+    reapplying: false,
     dirty: false
   };
 
@@ -1841,6 +1850,7 @@
     S.outcome = same ? same.id : L().outcomes[0].id;
     S.f.gestion = "";
     S.f.taskId = "";
+    S.outcomeBase = null; S.lineBase = ""; delete S.chosen.gestionCancel;
     /* cada línea tiene su lista oficial de compañías */
     syncCarrierChoice();
     afterOutcomeChange();
@@ -1851,6 +1861,7 @@
   function setOutcome(id) {
     if (id === S.outcome) { return; }
     S.outcome = id;
+    S.chosen.outcome = S.line + "/" + id; S.outcomeBase = null;
     S.f.taskId = "";
     afterOutcomeChange();
     autoOpenNext = true;
@@ -3121,6 +3132,7 @@
     var same = L().outcomes.filter(function (o) { return o.id === S.outcome; })[0];
     S.outcome = same ? same.id : L().outcomes[0].id;
     S.f.gestion = ""; S.f.taskId = "";
+    delete S.chosen.gestionCancel;
     var fresh = freshFields();
     PRODUCT_KEYS.forEach(function (k) { resetField(k, fresh); delete S.base[k]; });
     /* lo que los documentos marcaron o agregaron era de la otra línea: las
@@ -3142,17 +3154,14 @@
 
   function caseIdentity() {
     var f = S.f;
-    return { nombres: f.nombres, apellidos: f.apellidos, compania: f.compania, confirmacion: f.confirmacion, appId: f.appId, poliza: f.poliza };
+    return { nombres: f.nombres, apellidos: f.apellidos, compania: f.compania, confirmacion: f.confirmacion, appId: f.appId, poliza: f.poliza, personas: f.personas };
   }
 
   /* Usa un documento leído: si no coincide con el caso (otro cliente, otra
      compañía u otro número) se aparta con un aviso y no se usa, salvo que el
      agente pida usarlo igual. */
   function useFile(entry) {
-    /* al volver a usarlo (después de quitar otro documento) la línea ya no
-       cambia: se guarda a cuál volver */
-    var hadLine = entry.lineFrom, hadOutcome = entry.outcomeFrom;
-    delete entry.held; delete entry.lineFrom; delete entry.outcomeFrom;
+    delete entry.held; delete entry.pushes;
     entry.applied = 0;
     if (!entry.res) { return; }
     /* un documento sin línea propia (un recibo de pago) se lee para la
@@ -3160,16 +3169,26 @@
     if (!entry.res.line && entry.text != null && entry.readFor !== S.line) { readEntry(entry); }
     var why = entry.force ? [] : N.docConflicts(caseIdentity(), S.line, entry.res);
     if (why.length) { entry.held = why; return; }
-    var lineBefore = S.line, outcomeBefore = S.outcome;
+    if (!entry.seq) { entry.seq = ++S.seq; }
+    var lineBefore = S.line, outcomeBefore = S.outcome, gestionBefore = S.f.gestion;
     entry.applied = applyExtraction(entry.res);
+    /* el documento cambió el resultado: se guarda a qué volver */
+    var pushed = pushedOutcome(entry);
+    if (pushed && S.outcome === pushed) {
+      entry.pushes = true;
+      if (!S.reapplying) { S.chosen.outcome = false; }
+      if (outcomeBefore !== pushed && !S.outcomeBase) {
+        var had = S.line === lineBefore || L().outcomes.some(function (o) { return o.id === outcomeBefore; });
+        S.outcomeBase = { outcome: had ? outcomeBefore : L().outcomes[0].id, gestion: gestionBefore };
+      }
+    }
     if (S.line !== lineBefore) {
-      entry.lineFrom = lineBefore;
+      /* la línea de antes de que un documento la cambiara */
+      if (!S.lineBase) { S.lineBase = lineBefore; }
       /* los otros documentos sin línea propia se vuelven a leer y usar para
          la línea nueva: un recibo soltado antes que su aplicación */
       S.files.forEach(function (f) { if (f !== entry && f.res && !f.res.line) { useFile(f); } });
-    } else if (S.outcome !== outcomeBefore) { entry.outcomeFrom = outcomeBefore; }
-    else if (hadLine && S.line === entry.res.line) { entry.lineFrom = hadLine; }
-    else if (hadOutcome && S.outcome !== hadOutcome) { entry.outcomeFrom = hadOutcome; }
+    }
   }
 
   function readEntry(entry) {
@@ -3190,6 +3209,13 @@
       if (!p.orig || p[k] === p.orig[k]) { p[k] = p.prev && (k in p.prev) ? p.prev[k] : ""; }
     });
     delete p.filled; delete p.orig; delete p.prev;
+  }
+
+  /* el resultado al que un documento pasa la nota, o "" */
+  function pushedOutcome(entry) {
+    var res = entry.res;
+    if (!res) { return ""; }
+    return res.type === "oc_quote" ? "pendiente" : res.fields && res.fields.cancelacion ? "cancelada" : "";
   }
 
   function removeFile(entry) {
@@ -3215,19 +3241,37 @@
     /* las casillas del Network que marcó un documento se vuelven a marcar
        solo si otro documento las marca */
     [entry].concat(S.files).forEach(function (f) { if (f.res && f.res.net) { S.f.net[f.res.net] = false; } });
-    /* si ese documento había cambiado de línea y ningún otro es de esa línea,
-       se vuelve a la de antes */
-    if (entry.lineFrom && S.line === entry.res.line && !S.files.some(function (f) { return f.applied && f.res && f.res.line === S.line; })) {
-      switchLine(entry.lineFrom);
+    /* si los documentos habían cambiado de línea y no queda ninguno de la de
+       ahora, se vuelve a la de antes */
+    function lined(f) { return !f.held && !!f.res && !!f.res.line && f.res.count > 0; }
+    if (S.lineBase && S.lineBase !== S.line && entry.res && entry.res.line === S.line &&
+        !S.files.some(function (f) { return lined(f) && f.res.line === S.line; })) {
+      switchLine(S.lineBase);
     }
-    /* lo mismo con una cotización que pasó la nota a Pendiente; si queda
-       otra cotización, ella guarda a qué volver */
-    var quoteLeft = S.files.filter(function (f) { return f.applied && f.res && f.res.type === "oc_quote"; })[0];
-    if (entry.outcomeFrom && S.outcome === "pendiente" && !quoteLeft) {
-      S.outcome = entry.outcomeFrom; S.f.taskId = ""; afterOutcomeChange();
+    /* lo mismo con un documento que puso el resultado de la nota (una
+       cotización: Pendiente; una cobertura detenida: Cancelación) si ningún
+       otro pone ese mismo: se vuelve al de antes, y los que quedan ponen el
+       suyo al usarse */
+    var pushed = entry.pushes ? pushedOutcome(entry) : "";
+    function pushes(f) { return !f.held && !!f.pushes; }
+    /* el resultado de ahora lo puso un documento y ya ninguno lo pone */
+    function back(outcome) {
+      if (!S.outcomeBase || outcome !== S.outcome || S.files.some(function (f) { return pushes(f) && pushedOutcome(f) === outcome; })) { return; }
+      S.outcome = S.outcomeBase.outcome; S.f.taskId = "";
+      if (outcome === "cancelada") { S.f.gestion = S.outcomeBase.gestion; delete S.chosen.gestionCancel; }
+      afterOutcomeChange();
     }
-    S.files.forEach(useFile);
-    if (entry.outcomeFrom && quoteLeft && quoteLeft.applied && !quoteLeft.outcomeFrom) { quoteLeft.outcomeFrom = entry.outcomeFrom; }
+    if (pushed) { back(pushed); }
+    S.reapplying = true;
+    /* en el orden en que se usaron («Usar igual» usa uno más tarde) */
+    S.files.slice().sort(function (a, b) { return (a.seq || 1e9) - (b.seq || 1e9); }).forEach(function (f) { useFile(f); });
+    S.reapplying = false;
+    /* también si al volver a usarlos el que lo ponía quedó apartado */
+    if (S.outcome === "cancelada" || S.outcome === "pendiente") { back(S.outcome); }
+    if (!S.files.some(pushes)) { S.outcomeBase = null; }
+    if (!S.files.some(lined)) { S.lineBase = ""; }
+    /* lo que se vació (el proceso) vuelve a un valor válido */
+    afterOutcomeChange();
     syncCarrierChoice();
   }
 
@@ -3246,9 +3290,21 @@
     delete fields.escritura;
     /* lo que va a las listas o a los selectores se aparta del resto */
     var special = {};
-    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan"].forEach(function (k) {
+    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila"].forEach(function (k) {
       if (k in fields) { special[k] = fields[k]; delete fields[k]; }
     });
+    /* "You've stopped your Marketplace coverage" (la renovación, Cancelada) o
+       "You've successfully canceled all your coverage" (Terminada): la nota
+       pasa a Cancelación, como una cotización la pasa a Pendiente */
+    /* al volver a usar los documentos, un resultado elegido a mano se queda */
+    var byHand = S.reapplying && S.chosen.outcome === S.line + "/" + S.outcome;
+    if (special.cancelacion && S.line === "oc" && !(byHand && S.outcome !== "cancelada")) {
+      if (S.outcome !== "cancelada") { S.outcome = "cancelada"; S.f.taskId = ""; afterOutcomeChange(); applied++; }
+      /* la página dice qué proceso se cancela; lo elegido a mano en la cancelación se queda */
+      var proc = special.procesoCancel;
+      if (proc && !S.chosen.gestionCancel && S.f.gestion !== proc) { S.f.gestion = proc; S.auto.gestion = true; }
+      if (!S.chosen.tipoCancel) { S.f.tipoCancel = special.cancelacion; S.auto.tipoCancel = true; }
+    }
     /* Cotización de HealthSherpa: los planes van a Planes cotizados y la nota
        pasa a Pendiente. Con la app enviada y un solo plan en la pantalla (la
        vista del plan), ese plan va a la sección Plan. */
@@ -3266,18 +3322,22 @@
       /* lo que vino de otro documento se reemplaza si este manda igual o más
          (el último documento soltado gana); un campo que sigue en su valor de
          una nota nueva (año, producto, plataforma, periodo, género) también */
-      var replaceable = S.auto[k] ? (S.auto[k] === "calc" || rank >= (S.rank[k] || 0))
+      /* el año y las fechas de la cancelación mandan sobre otra página de My Plans */
+      var mine = special.cancelacion && (k === "anio" || k === "efectiva" || k === "fechaTermino") ? rank + 1 : rank;
+      var replaceable = S.auto[k] ? (S.auto[k] === "calc" || mine >= (S.rank[k] || 0))
         : DEFAULTABLE.indexOf(k) >= 0 && S.f[k] === freshFields()[k];
       if (!empty && !replaceable) { return; }
       /* en Obamacare Pendiente los documentos son del proceso anterior: su año
          no reemplaza un año del plan más nuevo (la renovación de 2027 con el
          App Summary de 2026) */
       if (k === "anio" && S.line === "oc" && S.outcome === "pendiente" && +v < +S.f.anio) { return; }
-      S.f[k] = v; S.auto[k] = true; S.rank[k] = rank; S.base[k] = v; applied++;
+      S.f[k] = v; S.auto[k] = true; S.rank[k] = mine; S.base[k] = v; applied++;
     });
     /* el titular de la cuenta que no aplica (solo los hijos): sigue siendo el
        titular, sin cobertura; de pila mientras otro documento no traiga su
        nombre completo (cualquiera lo reemplaza) */
+    /* la página de una terminación solo trae los nombres de pila */
+    if (special.nombreCuenta && S.line === "oc" && !U.collapse(S.f.nombres)) { S.f.nombres = special.nombreCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
     var fuera = !!special.titularCuenta && S.line === "oc";
     if (fuera) {
       if (!U.collapse(S.f.nombres)) { S.f.nombres = special.titularCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
@@ -3296,7 +3356,7 @@
       S.f.grupos = [{ miembros: U.parseList(special.miembros) }];
     }
     if (special.planes && special.planes.length && S.line === "oc") {
-      if (S.outcome !== "pendiente") { S.outcome = "pendiente"; S.f.taskId = ""; afterOutcomeChange(); }
+      if (S.outcome !== "pendiente" && !byHand) { S.outcome = "pendiente"; S.f.taskId = ""; afterOutcomeChange(); }
       applied += mergePlanes(special.planes);
     }
     var sent = [];
@@ -4277,6 +4337,7 @@
         var F = FIELD[seg.dataset.seg], k = key(F);
         S.f[k] = (F.clearable && S.f[k] === b.dataset.v) ? "" : b.dataset.v;
         touched(k);
+        if (k === "gestion" && S.outcome === "cancelada") { S.chosen.gestionCancel = true; }
         syncSeg(seg, S.f[k]);
         /* el mismo dato puede tener dos controles (p. ej. en Cancelación) */
         each($("form").querySelectorAll("[data-seg]"), function (o) { var G = FIELD[o.dataset.seg]; if (o !== seg && key(G) === k) { syncSeg(o, S.f[k]); } });
@@ -4486,7 +4547,7 @@
     /* nueva nota */
     $("btnNew").addEventListener("click", function () {
       if (hasClientData() && S.dirty && !window.confirm("La nota actual no se ha copiado. ¿Empezar una nueva?")) { return; }
-      S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.horaFrom = ""; S.chosen = {};
+      S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.horaFrom = ""; S.chosen = {}; S.outcomeBase = null; S.lineBase = "";
       $("taskId").dataset.line = "";
       S.edited = freshEdited(); S.dirty = false;
       S.outcome = L().outcomes[0].id;

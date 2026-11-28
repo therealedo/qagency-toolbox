@@ -1891,7 +1891,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 (function (root) {
   "use strict";
 
-  var VERSION = "1.33.4";
+  var VERSION = "1.33.5";
   /* De aquí la herramienta instalada lee el número de la última versión (y
      nada más). La política de seguridad de index.html solo permite esta
      dirección, y el actualizador de Windows usa el mismo repositorio. */
@@ -3443,11 +3443,21 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     }).join("\n");
   }
 
+  /* Cancelación en la que el titular de la cuenta no está en ningún plan de My
+     Plans & Programs (los hijos sin sus padres): no es su póliza */
+  function fueraDelPlan(d) {
+    var t = titularOf(d), ms = planSpellings(d), tp = words(d.titularPlan).join(" ");
+    /* la página ya dijo cuál miembro es el titular */
+    if (tp && ms.some(function (m) { return words(m).join(" ") === tp; })) { return false; }
+    return esCancelacion(d) && !!t && !t.cobertura && ms.length > 0 &&
+      ms.every(function (m) { return titularDe(d, m) === ""; });
+  }
+
   /* Una línea del reporte por grupo de cobertura, con el mismo código: la
      del grupo del titular a su nombre, la de otro grupo a nombre de su
      primer miembro, y +N los demás de ese grupo. Sin grupos, una línea; si
-     el titular de la cuenta no aplica, a nombre de quien tiene la póliza
-     (el cónyuge, o el primero que aplica). */
+     el titular de la cuenta no aplica (o, en la cancelación, no está en el
+     plan), a nombre de quien tiene la póliza (el cónyuge, o el primero). */
   function reportPeople(d) {
     var gs = reportGroups(d), t = titularOf(d);
     if (gs.length) {
@@ -3464,7 +3474,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
                  delta: n > 1 ? "+" + (n - 1) : "", compania: g.compania };
       });
     }
-    if (pideCobertura(d) && t && !t.cobertura) {
+    if ((pideCobertura(d) && t && !t.cobertura) || fueraDelPlan(d)) {
       var lead = spouseInstead(d) || conCobertura(d)[0];
       if (lead) { return [{ name: personZoho(d, lead.name, lead), delta: memberDelta(d) }]; }
     }
@@ -3631,7 +3641,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 
     if (O.id === "cancelada") {
       add("Motivo", d.motivoCancel === "Otro" ? val(d.motivoOtro) || "Otro" : d.motivoCancel);
-      if (cov.length > 1) { raw("Miembros en la cancelación: " + cov.length + names(cov) + "."); }
+      /* si el titular no está en ningún plan, se nombra aunque sea uno solo */
+      if (cov.length > 1 || (cov.length && fueraDelPlan(d))) { raw("Miembros en la cancelación: " + cov.length + names(cov) + "."); }
       if (npnText(d)) { add("NPN", npnText(d)); }
       return;
     }
@@ -4639,6 +4650,12 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var O = outcomeOf(d), w = [];
     if (!val(d.ini)) { w.push("Elige quién hace la nota (arriba a la derecha)."); }
     if (!val(d.nombres) && !val(d.apellidos)) { w.push("Falta el nombre del cliente."); }
+    /* My Plans & Programs solo trae el nombre de pila del titular que no
+       aplica, y en una cancelación el de todos */
+    else if (d.line === "oc" && titularOf(d) && (esCancelacion(d) || !titularOf(d).cobertura) && !spouseInstead(d) &&
+             val(d.nombres) && !val(d.apellidos)) {
+      w.push("Falta el apellido del titular (va en el nombre de los archivos).");
+    }
     if (d.line === "oc") {
       ingresoSinContar(d).forEach(function (p) {
         w.push("El ingreso de " + p.first + " (" + moneyShort(p.ingreso) + ") no suma al hogar: un dependiente solo cuenta si tiene que declarar impuestos (más de " +
@@ -4816,7 +4833,15 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
        del caso ni ningún miembro tiene sus apellidos (el caso puede estar a
        nombre del cónyuge que aplica); sin apellidos en el caso, si su nombre
        no es el de ningún miembro. JR, SR, II no son apellidos. */
-    if (!other && !apDoc.length && !nameWords(d.nombres).length && val(d.titularCuenta)) {
+    /* La de una terminación (soloPila) no trae apellidos: es otro cliente si
+       ningún nombre del caso ni de su hogar es el titular de la cuenta ni un
+       miembro */
+    if (!other && d.soloPila) {
+      var account = val(d.nombreCuenta) || val(d.titularCuenta);
+      var ours = nameWords([f.nombres].concat((f.personas || []).map(function (p) { return p.nombre; })).join(" "));
+      other = disjoint(ours, nameWords([account].concat(U.parseList(d.miembros)).join(" ")));
+      if (other) { d = Object.assign({}, d, { nombres: account }); }
+    } else if (!other && !apDoc.length && !nameWords(d.nombres).length && val(d.titularCuenta)) {
       var all = [], sur = [], mine = nameWords(f.nombres);
       U.parseList(d.miembros).forEach(function (m) {
         var w = nameWords(m).filter(function (x) { return !SUFFIX.test(x); });
@@ -6569,6 +6594,9 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   /* El valor de "Election period": un período, no la lista de opciones
      ("ICEP/IEP  AEP  MA OEP  SEP", con la casilla dibujada) ni una frase. */
   function vPeriod(t) {
+    /* "SEP: Applicant no longer meets SNP status" (Devoted): es SEP, diga lo
+       que diga el motivo */
+    if (/^\s*SEP\s*:\s*\S/i.test(t)) { return "SEP"; }
     var c = firstCell(t);
     return periodsIn(t).length === 1 && c.length <= 40 ? periodFrom(c) : "";
   }
@@ -6659,10 +6687,25 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 
     var per = mcPeriod(doc);
     if (per) { f.periodoMC = per; }
+    if (per === "SEP") {
+      var why = doc.flat.match(/(?:election|enrollment)\s*(?:period|type)\s*:?[ \t]+SEP[ \t]*:[ \t]*([^\n]{3,120})/i);
+      if (why) { f.motivoSepMC = U.collapse(why[1]); }
+    }
 
     f.pcp = afterFirst(doc, [/Nombre del PCP/i, /\bPCP\s*name\b/i, /\bPrimary\s*care\s*(physician|provider|doctor)(\s*name)?\b/i,
       /M[eé]dico de atenci[oó]n primaria/i], vDoctor, 1);
     f.pcpId = afterFirst(doc, [/ID del PCP/i, /\bPCP\s*(ID|number|#)/i, /\bPrimary\s*Care\s*ID\b/i, /\bProvider\s*ID\b/i], vCode(4, 16), 1);
+    /* Devoted: bajo "Provider", "PCP Ramon Villar" y "NPI 1234567893" (el NPI
+       del médico; el del agente es su NPN) */
+    for (var p = 0; !f.pcp && p < doc.lines.length; p++) {
+      if (!/^\s*Provider\s*$/i.test(doc.lines[p])) { continue; }
+      var next = doc.lines.slice(p + 1, p + 6).filter(function (l) { return l.trim(); });
+      var doctor = /^\s*PCP\s+(\S.*)$/.exec(next[0] || ""), npi = /^\s*NPI\s+(\d{10})\b/.exec(next[1] || "");
+      if (doctor && vDoctor(doctor[1])) {
+        f.pcp = vDoctor(doctor[1]);
+        if (npi && !f.pcpId) { f.pcpId = npi[1]; }
+      }
+    }
 
     /* App ID: el número de confirmación o el código de la aplicación */
     f.confirmacion = afterFirst(doc, [/\bConfirmation\s*(number|#|no\.?|ID)/i, /N[uú]mero de confirmaci[oó]n/i,
@@ -7071,7 +7114,148 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     return groups.length < 2 ? [] : groups;
   }
 
+  /* Las celdas de una línea sin las del menú de la izquierda, y el texto así
+     de toda la página: un título puede partirse con el menú en medio */
+  var STOP_MENU = /^(my plans & programs|my application)$/i;
+  function mainCells(l) {
+    return l.trim().split(/\s{2,}|\t/).filter(function (c) { return c && !PLAN_SKIP.test(c) && !STOP_MENU.test(c); });
+  }
+  /* la página dice la frase (re global) y no como condición: "If you’ve…" */
+  function pageSays(doc, re) {
+    var text = doc.lines.map(function (l) { return mainCells(l).join(" "); }).join(" ").replace(/\s+/g, " "), m;
+    while ((m = re.exec(text))) {
+      if (!/\bif $/i.test(text.slice(0, m.index))) { return { m: m, text: text }; }
+    }
+    return null;
+  }
+  /* El año del título "You've stopped your Marketplace coverage for 2027" */
+  function stoppedYear(doc) {
+    var s = pageSays(doc, /\byou(?:['’]ve| have) stopped your marketplace coverage for (20[2-4]\d)\b/ig);
+    return s ? s.m[1] : "";
+  }
+
+  /* "You've successfully canceled all your coverage": la cobertura del año
+     termina en una fecha ("Your coverage will end on …"). Cuentan las
+     tarjetas que terminan ese día; las que terminaron antes se cambiaron por
+     otra. Las personas están en "Coverage record", solo con el nombre */
+  var ENDED_RE = /^ended on\s+(.+)$/i;
+  var RECORD_ROW = /^\s*([A-Z][a-z]{2,8})\.?\s+(\d{1,2})\s*[–—-]\s*[A-Z][a-z]{2,8}\.?\s+\d{1,2},/;
+  var NAME_CELL = /^[A-Za-zÁÉÍÓÚÑÜáéíóúñü][A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-, ]*$/;
+  var NOT_NAME = /^(members|credit|premium tax|premium|coverage dates|you pay|coverage record|mailing address)$/i;
+  function endedHead(l) {
+    var cells = mainCells(l || "");
+    return cells.length ? cells[0].match(ENDED_RE) : null;
+  }
+  function endedCard(card, year) {
+    var c = { end: card.end, plan: "", planId: "", tel: "", start: "", miembros: [] };
+    /* cells: las celdas de nombre del "Coverage record" (antes no: "Ambetter
+       Health" también son letras); periods: dónde va la fecha de cada uno */
+    var name = [], cells = [], periods = [], record = false, at = -1;
+    card.lines.forEach(function (l, i) {
+      var id = l.match(HIOS_RE), from = l.match(RECORD_ROW);
+      if (id && at < 0) { at = i; c.planId = id[1] + (id[2] ? "-" + id[2] : ""); }
+      if (at < 0) { mainCells(l).forEach(function (x) { if (!/^you pay\b/i.test(x)) { name.push(x); } }); return; }
+      var tel = !c.tel && /(?:^|\s)(?:1[-.\s]?)?\(?([2-9]\d{2})\)?[-.\s]?(\d{3})[-.\s](\d{4})(?=\s|$)/.exec(l);
+      if (tel) { c.tel = "(" + tel[1] + ") " + tel[2] + "-" + tel[3]; }
+      if (from) {
+        periods.push(cells.length);
+        var start = U.parseDate(from[1] + " " + from[2] + ", " + year) || U.parseDateWords(from[1] + " " + from[2] + ", " + year);
+        if (start && !c.start) { c.start = start; }
+      }
+      if (from || /\bcoverage (record|dates)\b/i.test(l)) { record = true; }
+      if (record) {
+        mainCells(l).forEach(function (x) { if (NAME_CELL.test(x) && !NOT_NAME.test(x)) { cells.push(x); } });
+      }
+    });
+    c.plan = U.collapse(name.join(" "));
+    /* los del último periodo: quienes tienen la póliza al terminar. La tabla
+       centra cada celda, así que con tres o más los primeros nombres quedan
+       sobre la fecha: con varios periodos, el último empieza después del
+       último nombre sin coma (el que cierra la lista anterior) */
+    var first = 0;
+    for (var k = periods.length > 1 ? periods[periods.length - 1] - 1 : -1; k >= 0; k--) {
+      if (!/,$/.test(cells[k])) { first = k + 1; break; }
+    }
+    if (periods.length) {
+      c.miembros = cells.slice(first).join(" ").split(",").map(function (n) { return U.collapse(n).toUpperCase(); }).filter(Boolean);
+    }
+    var doc = makeDoc(card.lines.join("\n"));
+    c.prima = planPay(doc) || "";
+    c.compania = carrierIn("oc", c.plan + "\n" + doc.flat);
+    /* manda el encabezado de la sección; sin encabezado, el nombre del plan */
+    c.dental = card.section ? card.section === "dental" : /\bdental\b/i.test(c.plan);
+    return c;
+  }
+  function terminatedPlans(doc) {
+    var said = pageSays(doc, /\byou(?:['’]ve| have) successfully canceled all your coverage\b/ig);
+    if (!said) { return null; }
+    var cards = [], card = null, section = "";
+    var lines = doc.lines.filter(function (l) { return l.trim(); });
+    lines.forEach(function (l, i) {
+      /* "Health" o "Dental" sobre una tarjeta: empieza otra sección (una
+         compañía partida en "Ambetter" / "Health" no lleva "Ended on" debajo) */
+      var heading = PLAN_SECTION.exec(l);
+      if (heading && endedHead(lines[i + 1])) {
+        section = /dental/i.test(heading[1]) ? "dental" : "health";
+        card = null;
+        return;
+      }
+      var head = endedHead(l), d = head && datesIn(head[1])[0];
+      if (d) { card = { end: d.value, section: section, lines: [] }; cards.push(card); return; }
+      if (/\bContact us\b/.test(l)) { card = null; }
+      if (card) { card.lines.push(l); }
+    });
+    var will = said.text.match(/your coverage will end on ([A-Za-z]+\.? \d{1,2}, 20\d\d)/i);
+    var end = will ? (datesIn(will[1])[0] || {}).value : "";
+    if (!end) {
+      end = cards.filter(function (c) { return c.section !== "dental"; }).map(function (c) { return c.end; })
+        .sort(function (a, b) { return sortKey(a) < sortKey(b) ? -1 : 1; }).pop() || "";
+    }
+    if (!end) { return null; }
+    var year = end.slice(-4);
+    var now = cards.filter(function (c) { return c.end === end; }).map(function (c) { return endedCard(c, year); })
+      .filter(function (c) { return !c.dental; });
+    var f = {};
+    var first = now[0] || { plan: "", planId: "", tel: "", miembros: [] };
+    if (first.plan) { f.plan = first.plan; }
+    if (first.planId) { f.planId = first.planId; }
+    if (first.tel) { f.telCompania = first.tel; }
+    if (now.length && now.every(function (c) { return c.prima; })) {
+      f.prima = U.parseMoney(Math.round(now.reduce(function (s, c) { return s + U.moneyNumber(c.prima) * 100; }, 0)) / 100);
+    }
+    f.appId = appId(doc);
+    f.compania = first.compania || carrierIn("oc", doc.flat);
+    f.anio = year;
+    var starts = now.map(function (c) { return c.start; }).filter(Boolean).sort(function (a, b) { return sortKey(a) < sortKey(b) ? -1 : 1; });
+    if (starts.length) { f.efectiva = starts[0]; }
+    /* si la cobertura no llegó a empezar es Cancelada; si no, Terminada */
+    if (starts.length && sortKey(end) < sortKey(starts[0])) {
+      f.cancelacion = "cancelled";
+    } else {
+      f.cancelacion = "terminated"; f.procesoCancel = "cambio"; f.fechaTermino = end;
+    }
+    var owner = "";
+    doc.lines.slice(0, 8).forEach(function (l) {
+      var o = l.match(/^\s*([A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+(?: [A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+){0,2})\s+Men[uú]\s*$/i);
+      if (o && !owner) { owner = U.stripAccents(o[1]).toUpperCase(); }
+    });
+    var names = [];
+    now.forEach(function (c) { c.miembros.forEach(function (n) { if (names.indexOf(n) < 0) { names.push(n); } }); });
+    var mine = owner ? names.filter(function (n) { return U.stripAccents(n) === owner; })[0] : "";
+    if (mine) { names.splice(names.indexOf(mine), 1); names.unshift(mine); f.nombreCuenta = owner; }
+    else if (owner && names.length) { f.titularCuenta = owner; }
+    /* aquí no hay apellidos: así se compara con el caso (docConflicts) */
+    if (f.nombreCuenta || f.titularCuenta) { f.soloPila = true; }
+    if (names.length) { f.miembros = names.join("\n"); }
+    if (now.length > 1) {
+      f.grupos = now.map(function (c) { return { plan: c.plan, planId: c.planId, prima: c.prima, compania: c.compania, miembros: c.miembros }; });
+    }
+    return f;
+  }
+
   function extractPlans(doc) {
+    var ended = terminatedPlans(doc);
+    if (ended) { return ended; }
     var f = {};
     var p = planAboveId(doc);
     if (p && p.name) { f.plan = p.name; }
@@ -7132,6 +7316,11 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     if (st) { f.estado = { activo: "Active", pending: "Initial enrollment", pendiente: "Initial enrollment", "initial enrollment": "Initial enrollment" }[st[1].toLowerCase()] || U.titleCase(st[1]).replace("Binder", "binder"); }
     f.compania = carrierIn("oc", (f.plan || "") + "\n" + doc.flat);
     f.anio = planYear(doc) || (f.efectiva ? f.efectiva.slice(-4) : "");
+    /* "You've stopped your Marketplace coverage for 2027": no se renueva. Se
+       cancela la cobertura de ese año, que no llega a empezar (Cancelada); las
+       tarjetas de la página traen las fechas del año que termina */
+    var next = stoppedYear(doc);
+    if (next) { f.cancelacion = "cancelled"; f.procesoCancel = "renovacion"; f.anio = next; f.efectiva = "01/01/" + next; }
     if (/healthsherpa/i.test(doc.flat)) { f.plataforma = "HealthSherpa"; }
     else if (/healthcare\.gov|cuidadodesalud\.gov/i.test(doc.flat)) { f.plataforma = "MKPL"; }
     if (groups.length) { f.grupos = groups; }
@@ -9053,8 +9242,17 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     edited: freshEdited(),
     /* la hora ya se puso: "doc" con el primer documento, "user" a mano */
     horaFrom: "",
-    /* campos de MUST_CHOOSE que el agente ya eligió o confirmó */
+    /* campos de MUST_CHOOSE que el agente ya eligió o confirmó; también el
+       resultado (outcome) y el proceso de una cancelación (gestionCancel) */
     chosen: {},
+    /* el orden en que se usaron los documentos */
+    seq: 0,
+    /* el resultado y el proceso de antes de que un documento pusiera el suyo,
+       y la línea de antes de que la cambiara */
+    outcomeBase: null,
+    lineBase: "",
+    /* al volver a usar los documentos después de quitar uno */
+    reapplying: false,
     dirty: false
   };
 
@@ -10765,6 +10963,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     S.outcome = same ? same.id : L().outcomes[0].id;
     S.f.gestion = "";
     S.f.taskId = "";
+    S.outcomeBase = null; S.lineBase = ""; delete S.chosen.gestionCancel;
     /* cada línea tiene su lista oficial de compañías */
     syncCarrierChoice();
     afterOutcomeChange();
@@ -10775,6 +10974,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
   function setOutcome(id) {
     if (id === S.outcome) { return; }
     S.outcome = id;
+    S.chosen.outcome = S.line + "/" + id; S.outcomeBase = null;
     S.f.taskId = "";
     afterOutcomeChange();
     autoOpenNext = true;
@@ -12045,6 +12245,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     var same = L().outcomes.filter(function (o) { return o.id === S.outcome; })[0];
     S.outcome = same ? same.id : L().outcomes[0].id;
     S.f.gestion = ""; S.f.taskId = "";
+    delete S.chosen.gestionCancel;
     var fresh = freshFields();
     PRODUCT_KEYS.forEach(function (k) { resetField(k, fresh); delete S.base[k]; });
     /* lo que los documentos marcaron o agregaron era de la otra línea: las
@@ -12066,17 +12267,14 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
 
   function caseIdentity() {
     var f = S.f;
-    return { nombres: f.nombres, apellidos: f.apellidos, compania: f.compania, confirmacion: f.confirmacion, appId: f.appId, poliza: f.poliza };
+    return { nombres: f.nombres, apellidos: f.apellidos, compania: f.compania, confirmacion: f.confirmacion, appId: f.appId, poliza: f.poliza, personas: f.personas };
   }
 
   /* Usa un documento leído: si no coincide con el caso (otro cliente, otra
      compañía u otro número) se aparta con un aviso y no se usa, salvo que el
      agente pida usarlo igual. */
   function useFile(entry) {
-    /* al volver a usarlo (después de quitar otro documento) la línea ya no
-       cambia: se guarda a cuál volver */
-    var hadLine = entry.lineFrom, hadOutcome = entry.outcomeFrom;
-    delete entry.held; delete entry.lineFrom; delete entry.outcomeFrom;
+    delete entry.held; delete entry.pushes;
     entry.applied = 0;
     if (!entry.res) { return; }
     /* un documento sin línea propia (un recibo de pago) se lee para la
@@ -12084,16 +12282,26 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     if (!entry.res.line && entry.text != null && entry.readFor !== S.line) { readEntry(entry); }
     var why = entry.force ? [] : N.docConflicts(caseIdentity(), S.line, entry.res);
     if (why.length) { entry.held = why; return; }
-    var lineBefore = S.line, outcomeBefore = S.outcome;
+    if (!entry.seq) { entry.seq = ++S.seq; }
+    var lineBefore = S.line, outcomeBefore = S.outcome, gestionBefore = S.f.gestion;
     entry.applied = applyExtraction(entry.res);
+    /* el documento cambió el resultado: se guarda a qué volver */
+    var pushed = pushedOutcome(entry);
+    if (pushed && S.outcome === pushed) {
+      entry.pushes = true;
+      if (!S.reapplying) { S.chosen.outcome = false; }
+      if (outcomeBefore !== pushed && !S.outcomeBase) {
+        var had = S.line === lineBefore || L().outcomes.some(function (o) { return o.id === outcomeBefore; });
+        S.outcomeBase = { outcome: had ? outcomeBefore : L().outcomes[0].id, gestion: gestionBefore };
+      }
+    }
     if (S.line !== lineBefore) {
-      entry.lineFrom = lineBefore;
+      /* la línea de antes de que un documento la cambiara */
+      if (!S.lineBase) { S.lineBase = lineBefore; }
       /* los otros documentos sin línea propia se vuelven a leer y usar para
          la línea nueva: un recibo soltado antes que su aplicación */
       S.files.forEach(function (f) { if (f !== entry && f.res && !f.res.line) { useFile(f); } });
-    } else if (S.outcome !== outcomeBefore) { entry.outcomeFrom = outcomeBefore; }
-    else if (hadLine && S.line === entry.res.line) { entry.lineFrom = hadLine; }
-    else if (hadOutcome && S.outcome !== hadOutcome) { entry.outcomeFrom = hadOutcome; }
+    }
   }
 
   function readEntry(entry) {
@@ -12114,6 +12322,13 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       if (!p.orig || p[k] === p.orig[k]) { p[k] = p.prev && (k in p.prev) ? p.prev[k] : ""; }
     });
     delete p.filled; delete p.orig; delete p.prev;
+  }
+
+  /* el resultado al que un documento pasa la nota, o "" */
+  function pushedOutcome(entry) {
+    var res = entry.res;
+    if (!res) { return ""; }
+    return res.type === "oc_quote" ? "pendiente" : res.fields && res.fields.cancelacion ? "cancelada" : "";
   }
 
   function removeFile(entry) {
@@ -12139,19 +12354,37 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     /* las casillas del Network que marcó un documento se vuelven a marcar
        solo si otro documento las marca */
     [entry].concat(S.files).forEach(function (f) { if (f.res && f.res.net) { S.f.net[f.res.net] = false; } });
-    /* si ese documento había cambiado de línea y ningún otro es de esa línea,
-       se vuelve a la de antes */
-    if (entry.lineFrom && S.line === entry.res.line && !S.files.some(function (f) { return f.applied && f.res && f.res.line === S.line; })) {
-      switchLine(entry.lineFrom);
+    /* si los documentos habían cambiado de línea y no queda ninguno de la de
+       ahora, se vuelve a la de antes */
+    function lined(f) { return !f.held && !!f.res && !!f.res.line && f.res.count > 0; }
+    if (S.lineBase && S.lineBase !== S.line && entry.res && entry.res.line === S.line &&
+        !S.files.some(function (f) { return lined(f) && f.res.line === S.line; })) {
+      switchLine(S.lineBase);
     }
-    /* lo mismo con una cotización que pasó la nota a Pendiente; si queda
-       otra cotización, ella guarda a qué volver */
-    var quoteLeft = S.files.filter(function (f) { return f.applied && f.res && f.res.type === "oc_quote"; })[0];
-    if (entry.outcomeFrom && S.outcome === "pendiente" && !quoteLeft) {
-      S.outcome = entry.outcomeFrom; S.f.taskId = ""; afterOutcomeChange();
+    /* lo mismo con un documento que puso el resultado de la nota (una
+       cotización: Pendiente; una cobertura detenida: Cancelación) si ningún
+       otro pone ese mismo: se vuelve al de antes, y los que quedan ponen el
+       suyo al usarse */
+    var pushed = entry.pushes ? pushedOutcome(entry) : "";
+    function pushes(f) { return !f.held && !!f.pushes; }
+    /* el resultado de ahora lo puso un documento y ya ninguno lo pone */
+    function back(outcome) {
+      if (!S.outcomeBase || outcome !== S.outcome || S.files.some(function (f) { return pushes(f) && pushedOutcome(f) === outcome; })) { return; }
+      S.outcome = S.outcomeBase.outcome; S.f.taskId = "";
+      if (outcome === "cancelada") { S.f.gestion = S.outcomeBase.gestion; delete S.chosen.gestionCancel; }
+      afterOutcomeChange();
     }
-    S.files.forEach(useFile);
-    if (entry.outcomeFrom && quoteLeft && quoteLeft.applied && !quoteLeft.outcomeFrom) { quoteLeft.outcomeFrom = entry.outcomeFrom; }
+    if (pushed) { back(pushed); }
+    S.reapplying = true;
+    /* en el orden en que se usaron («Usar igual» usa uno más tarde) */
+    S.files.slice().sort(function (a, b) { return (a.seq || 1e9) - (b.seq || 1e9); }).forEach(function (f) { useFile(f); });
+    S.reapplying = false;
+    /* también si al volver a usarlos el que lo ponía quedó apartado */
+    if (S.outcome === "cancelada" || S.outcome === "pendiente") { back(S.outcome); }
+    if (!S.files.some(pushes)) { S.outcomeBase = null; }
+    if (!S.files.some(lined)) { S.lineBase = ""; }
+    /* lo que se vació (el proceso) vuelve a un valor válido */
+    afterOutcomeChange();
     syncCarrierChoice();
   }
 
@@ -12170,9 +12403,21 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     delete fields.escritura;
     /* lo que va a las listas o a los selectores se aparta del resto */
     var special = {};
-    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan"].forEach(function (k) {
+    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila"].forEach(function (k) {
       if (k in fields) { special[k] = fields[k]; delete fields[k]; }
     });
+    /* "You've stopped your Marketplace coverage" (la renovación, Cancelada) o
+       "You've successfully canceled all your coverage" (Terminada): la nota
+       pasa a Cancelación, como una cotización la pasa a Pendiente */
+    /* al volver a usar los documentos, un resultado elegido a mano se queda */
+    var byHand = S.reapplying && S.chosen.outcome === S.line + "/" + S.outcome;
+    if (special.cancelacion && S.line === "oc" && !(byHand && S.outcome !== "cancelada")) {
+      if (S.outcome !== "cancelada") { S.outcome = "cancelada"; S.f.taskId = ""; afterOutcomeChange(); applied++; }
+      /* la página dice qué proceso se cancela; lo elegido a mano en la cancelación se queda */
+      var proc = special.procesoCancel;
+      if (proc && !S.chosen.gestionCancel && S.f.gestion !== proc) { S.f.gestion = proc; S.auto.gestion = true; }
+      if (!S.chosen.tipoCancel) { S.f.tipoCancel = special.cancelacion; S.auto.tipoCancel = true; }
+    }
     /* Cotización de HealthSherpa: los planes van a Planes cotizados y la nota
        pasa a Pendiente. Con la app enviada y un solo plan en la pantalla (la
        vista del plan), ese plan va a la sección Plan. */
@@ -12190,18 +12435,22 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       /* lo que vino de otro documento se reemplaza si este manda igual o más
          (el último documento soltado gana); un campo que sigue en su valor de
          una nota nueva (año, producto, plataforma, periodo, género) también */
-      var replaceable = S.auto[k] ? (S.auto[k] === "calc" || rank >= (S.rank[k] || 0))
+      /* el año y las fechas de la cancelación mandan sobre otra página de My Plans */
+      var mine = special.cancelacion && (k === "anio" || k === "efectiva" || k === "fechaTermino") ? rank + 1 : rank;
+      var replaceable = S.auto[k] ? (S.auto[k] === "calc" || mine >= (S.rank[k] || 0))
         : DEFAULTABLE.indexOf(k) >= 0 && S.f[k] === freshFields()[k];
       if (!empty && !replaceable) { return; }
       /* en Obamacare Pendiente los documentos son del proceso anterior: su año
          no reemplaza un año del plan más nuevo (la renovación de 2027 con el
          App Summary de 2026) */
       if (k === "anio" && S.line === "oc" && S.outcome === "pendiente" && +v < +S.f.anio) { return; }
-      S.f[k] = v; S.auto[k] = true; S.rank[k] = rank; S.base[k] = v; applied++;
+      S.f[k] = v; S.auto[k] = true; S.rank[k] = mine; S.base[k] = v; applied++;
     });
     /* el titular de la cuenta que no aplica (solo los hijos): sigue siendo el
        titular, sin cobertura; de pila mientras otro documento no traiga su
        nombre completo (cualquiera lo reemplaza) */
+    /* la página de una terminación solo trae los nombres de pila */
+    if (special.nombreCuenta && S.line === "oc" && !U.collapse(S.f.nombres)) { S.f.nombres = special.nombreCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
     var fuera = !!special.titularCuenta && S.line === "oc";
     if (fuera) {
       if (!U.collapse(S.f.nombres)) { S.f.nombres = special.titularCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
@@ -12220,7 +12469,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       S.f.grupos = [{ miembros: U.parseList(special.miembros) }];
     }
     if (special.planes && special.planes.length && S.line === "oc") {
-      if (S.outcome !== "pendiente") { S.outcome = "pendiente"; S.f.taskId = ""; afterOutcomeChange(); }
+      if (S.outcome !== "pendiente" && !byHand) { S.outcome = "pendiente"; S.f.taskId = ""; afterOutcomeChange(); }
       applied += mergePlanes(special.planes);
     }
     var sent = [];
@@ -13201,6 +13450,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
         var F = FIELD[seg.dataset.seg], k = key(F);
         S.f[k] = (F.clearable && S.f[k] === b.dataset.v) ? "" : b.dataset.v;
         touched(k);
+        if (k === "gestion" && S.outcome === "cancelada") { S.chosen.gestionCancel = true; }
         syncSeg(seg, S.f[k]);
         /* el mismo dato puede tener dos controles (p. ej. en Cancelación) */
         each($("form").querySelectorAll("[data-seg]"), function (o) { var G = FIELD[o.dataset.seg]; if (o !== seg && key(G) === k) { syncSeg(o, S.f[k]); } });
@@ -13410,7 +13660,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     /* nueva nota */
     $("btnNew").addEventListener("click", function () {
       if (hasClientData() && S.dirty && !window.confirm("La nota actual no se ha copiado. ¿Empezar una nueva?")) { return; }
-      S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.horaFrom = ""; S.chosen = {};
+      S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.horaFrom = ""; S.chosen = {}; S.outcomeBase = null; S.lineBase = "";
       $("taskId").dataset.line = "";
       S.edited = freshEdited(); S.dirty = false;
       S.outcome = L().outcomes[0].id;

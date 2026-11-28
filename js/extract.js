@@ -315,6 +315,9 @@
   /* El valor de "Election period": un período, no la lista de opciones
      ("ICEP/IEP  AEP  MA OEP  SEP", con la casilla dibujada) ni una frase. */
   function vPeriod(t) {
+    /* "SEP: Applicant no longer meets SNP status" (Devoted): es SEP, diga lo
+       que diga el motivo */
+    if (/^\s*SEP\s*:\s*\S/i.test(t)) { return "SEP"; }
     var c = firstCell(t);
     return periodsIn(t).length === 1 && c.length <= 40 ? periodFrom(c) : "";
   }
@@ -405,10 +408,25 @@
 
     var per = mcPeriod(doc);
     if (per) { f.periodoMC = per; }
+    if (per === "SEP") {
+      var why = doc.flat.match(/(?:election|enrollment)\s*(?:period|type)\s*:?[ \t]+SEP[ \t]*:[ \t]*([^\n]{3,120})/i);
+      if (why) { f.motivoSepMC = U.collapse(why[1]); }
+    }
 
     f.pcp = afterFirst(doc, [/Nombre del PCP/i, /\bPCP\s*name\b/i, /\bPrimary\s*care\s*(physician|provider|doctor)(\s*name)?\b/i,
       /M[eé]dico de atenci[oó]n primaria/i], vDoctor, 1);
     f.pcpId = afterFirst(doc, [/ID del PCP/i, /\bPCP\s*(ID|number|#)/i, /\bPrimary\s*Care\s*ID\b/i, /\bProvider\s*ID\b/i], vCode(4, 16), 1);
+    /* Devoted: bajo "Provider", "PCP Ramon Villar" y "NPI 1234567893" (el NPI
+       del médico; el del agente es su NPN) */
+    for (var p = 0; !f.pcp && p < doc.lines.length; p++) {
+      if (!/^\s*Provider\s*$/i.test(doc.lines[p])) { continue; }
+      var next = doc.lines.slice(p + 1, p + 6).filter(function (l) { return l.trim(); });
+      var doctor = /^\s*PCP\s+(\S.*)$/.exec(next[0] || ""), npi = /^\s*NPI\s+(\d{10})\b/.exec(next[1] || "");
+      if (doctor && vDoctor(doctor[1])) {
+        f.pcp = vDoctor(doctor[1]);
+        if (npi && !f.pcpId) { f.pcpId = npi[1]; }
+      }
+    }
 
     /* App ID: el número de confirmación o el código de la aplicación */
     f.confirmacion = afterFirst(doc, [/\bConfirmation\s*(number|#|no\.?|ID)/i, /N[uú]mero de confirmaci[oó]n/i,
@@ -817,7 +835,148 @@
     return groups.length < 2 ? [] : groups;
   }
 
+  /* Las celdas de una línea sin las del menú de la izquierda, y el texto así
+     de toda la página: un título puede partirse con el menú en medio */
+  var STOP_MENU = /^(my plans & programs|my application)$/i;
+  function mainCells(l) {
+    return l.trim().split(/\s{2,}|\t/).filter(function (c) { return c && !PLAN_SKIP.test(c) && !STOP_MENU.test(c); });
+  }
+  /* la página dice la frase (re global) y no como condición: "If you’ve…" */
+  function pageSays(doc, re) {
+    var text = doc.lines.map(function (l) { return mainCells(l).join(" "); }).join(" ").replace(/\s+/g, " "), m;
+    while ((m = re.exec(text))) {
+      if (!/\bif $/i.test(text.slice(0, m.index))) { return { m: m, text: text }; }
+    }
+    return null;
+  }
+  /* El año del título "You've stopped your Marketplace coverage for 2027" */
+  function stoppedYear(doc) {
+    var s = pageSays(doc, /\byou(?:['’]ve| have) stopped your marketplace coverage for (20[2-4]\d)\b/ig);
+    return s ? s.m[1] : "";
+  }
+
+  /* "You've successfully canceled all your coverage": la cobertura del año
+     termina en una fecha ("Your coverage will end on …"). Cuentan las
+     tarjetas que terminan ese día; las que terminaron antes se cambiaron por
+     otra. Las personas están en "Coverage record", solo con el nombre */
+  var ENDED_RE = /^ended on\s+(.+)$/i;
+  var RECORD_ROW = /^\s*([A-Z][a-z]{2,8})\.?\s+(\d{1,2})\s*[–—-]\s*[A-Z][a-z]{2,8}\.?\s+\d{1,2},/;
+  var NAME_CELL = /^[A-Za-zÁÉÍÓÚÑÜáéíóúñü][A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-, ]*$/;
+  var NOT_NAME = /^(members|credit|premium tax|premium|coverage dates|you pay|coverage record|mailing address)$/i;
+  function endedHead(l) {
+    var cells = mainCells(l || "");
+    return cells.length ? cells[0].match(ENDED_RE) : null;
+  }
+  function endedCard(card, year) {
+    var c = { end: card.end, plan: "", planId: "", tel: "", start: "", miembros: [] };
+    /* cells: las celdas de nombre del "Coverage record" (antes no: "Ambetter
+       Health" también son letras); periods: dónde va la fecha de cada uno */
+    var name = [], cells = [], periods = [], record = false, at = -1;
+    card.lines.forEach(function (l, i) {
+      var id = l.match(HIOS_RE), from = l.match(RECORD_ROW);
+      if (id && at < 0) { at = i; c.planId = id[1] + (id[2] ? "-" + id[2] : ""); }
+      if (at < 0) { mainCells(l).forEach(function (x) { if (!/^you pay\b/i.test(x)) { name.push(x); } }); return; }
+      var tel = !c.tel && /(?:^|\s)(?:1[-.\s]?)?\(?([2-9]\d{2})\)?[-.\s]?(\d{3})[-.\s](\d{4})(?=\s|$)/.exec(l);
+      if (tel) { c.tel = "(" + tel[1] + ") " + tel[2] + "-" + tel[3]; }
+      if (from) {
+        periods.push(cells.length);
+        var start = U.parseDate(from[1] + " " + from[2] + ", " + year) || U.parseDateWords(from[1] + " " + from[2] + ", " + year);
+        if (start && !c.start) { c.start = start; }
+      }
+      if (from || /\bcoverage (record|dates)\b/i.test(l)) { record = true; }
+      if (record) {
+        mainCells(l).forEach(function (x) { if (NAME_CELL.test(x) && !NOT_NAME.test(x)) { cells.push(x); } });
+      }
+    });
+    c.plan = U.collapse(name.join(" "));
+    /* los del último periodo: quienes tienen la póliza al terminar. La tabla
+       centra cada celda, así que con tres o más los primeros nombres quedan
+       sobre la fecha: con varios periodos, el último empieza después del
+       último nombre sin coma (el que cierra la lista anterior) */
+    var first = 0;
+    for (var k = periods.length > 1 ? periods[periods.length - 1] - 1 : -1; k >= 0; k--) {
+      if (!/,$/.test(cells[k])) { first = k + 1; break; }
+    }
+    if (periods.length) {
+      c.miembros = cells.slice(first).join(" ").split(",").map(function (n) { return U.collapse(n).toUpperCase(); }).filter(Boolean);
+    }
+    var doc = makeDoc(card.lines.join("\n"));
+    c.prima = planPay(doc) || "";
+    c.compania = carrierIn("oc", c.plan + "\n" + doc.flat);
+    /* manda el encabezado de la sección; sin encabezado, el nombre del plan */
+    c.dental = card.section ? card.section === "dental" : /\bdental\b/i.test(c.plan);
+    return c;
+  }
+  function terminatedPlans(doc) {
+    var said = pageSays(doc, /\byou(?:['’]ve| have) successfully canceled all your coverage\b/ig);
+    if (!said) { return null; }
+    var cards = [], card = null, section = "";
+    var lines = doc.lines.filter(function (l) { return l.trim(); });
+    lines.forEach(function (l, i) {
+      /* "Health" o "Dental" sobre una tarjeta: empieza otra sección (una
+         compañía partida en "Ambetter" / "Health" no lleva "Ended on" debajo) */
+      var heading = PLAN_SECTION.exec(l);
+      if (heading && endedHead(lines[i + 1])) {
+        section = /dental/i.test(heading[1]) ? "dental" : "health";
+        card = null;
+        return;
+      }
+      var head = endedHead(l), d = head && datesIn(head[1])[0];
+      if (d) { card = { end: d.value, section: section, lines: [] }; cards.push(card); return; }
+      if (/\bContact us\b/.test(l)) { card = null; }
+      if (card) { card.lines.push(l); }
+    });
+    var will = said.text.match(/your coverage will end on ([A-Za-z]+\.? \d{1,2}, 20\d\d)/i);
+    var end = will ? (datesIn(will[1])[0] || {}).value : "";
+    if (!end) {
+      end = cards.filter(function (c) { return c.section !== "dental"; }).map(function (c) { return c.end; })
+        .sort(function (a, b) { return sortKey(a) < sortKey(b) ? -1 : 1; }).pop() || "";
+    }
+    if (!end) { return null; }
+    var year = end.slice(-4);
+    var now = cards.filter(function (c) { return c.end === end; }).map(function (c) { return endedCard(c, year); })
+      .filter(function (c) { return !c.dental; });
+    var f = {};
+    var first = now[0] || { plan: "", planId: "", tel: "", miembros: [] };
+    if (first.plan) { f.plan = first.plan; }
+    if (first.planId) { f.planId = first.planId; }
+    if (first.tel) { f.telCompania = first.tel; }
+    if (now.length && now.every(function (c) { return c.prima; })) {
+      f.prima = U.parseMoney(Math.round(now.reduce(function (s, c) { return s + U.moneyNumber(c.prima) * 100; }, 0)) / 100);
+    }
+    f.appId = appId(doc);
+    f.compania = first.compania || carrierIn("oc", doc.flat);
+    f.anio = year;
+    var starts = now.map(function (c) { return c.start; }).filter(Boolean).sort(function (a, b) { return sortKey(a) < sortKey(b) ? -1 : 1; });
+    if (starts.length) { f.efectiva = starts[0]; }
+    /* si la cobertura no llegó a empezar es Cancelada; si no, Terminada */
+    if (starts.length && sortKey(end) < sortKey(starts[0])) {
+      f.cancelacion = "cancelled";
+    } else {
+      f.cancelacion = "terminated"; f.procesoCancel = "cambio"; f.fechaTermino = end;
+    }
+    var owner = "";
+    doc.lines.slice(0, 8).forEach(function (l) {
+      var o = l.match(/^\s*([A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+(?: [A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+){0,2})\s+Men[uú]\s*$/i);
+      if (o && !owner) { owner = U.stripAccents(o[1]).toUpperCase(); }
+    });
+    var names = [];
+    now.forEach(function (c) { c.miembros.forEach(function (n) { if (names.indexOf(n) < 0) { names.push(n); } }); });
+    var mine = owner ? names.filter(function (n) { return U.stripAccents(n) === owner; })[0] : "";
+    if (mine) { names.splice(names.indexOf(mine), 1); names.unshift(mine); f.nombreCuenta = owner; }
+    else if (owner && names.length) { f.titularCuenta = owner; }
+    /* aquí no hay apellidos: así se compara con el caso (docConflicts) */
+    if (f.nombreCuenta || f.titularCuenta) { f.soloPila = true; }
+    if (names.length) { f.miembros = names.join("\n"); }
+    if (now.length > 1) {
+      f.grupos = now.map(function (c) { return { plan: c.plan, planId: c.planId, prima: c.prima, compania: c.compania, miembros: c.miembros }; });
+    }
+    return f;
+  }
+
   function extractPlans(doc) {
+    var ended = terminatedPlans(doc);
+    if (ended) { return ended; }
     var f = {};
     var p = planAboveId(doc);
     if (p && p.name) { f.plan = p.name; }
@@ -878,6 +1037,11 @@
     if (st) { f.estado = { activo: "Active", pending: "Initial enrollment", pendiente: "Initial enrollment", "initial enrollment": "Initial enrollment" }[st[1].toLowerCase()] || U.titleCase(st[1]).replace("Binder", "binder"); }
     f.compania = carrierIn("oc", (f.plan || "") + "\n" + doc.flat);
     f.anio = planYear(doc) || (f.efectiva ? f.efectiva.slice(-4) : "");
+    /* "You've stopped your Marketplace coverage for 2027": no se renueva. Se
+       cancela la cobertura de ese año, que no llega a empezar (Cancelada); las
+       tarjetas de la página traen las fechas del año que termina */
+    var next = stoppedYear(doc);
+    if (next) { f.cancelacion = "cancelled"; f.procesoCancel = "renovacion"; f.anio = next; f.efectiva = "01/01/" + next; }
     if (/healthsherpa/i.test(doc.flat)) { f.plataforma = "HealthSherpa"; }
     else if (/healthcare\.gov|cuidadodesalud\.gov/i.test(doc.flat)) { f.plataforma = "MKPL"; }
     if (groups.length) { f.grupos = groups; }

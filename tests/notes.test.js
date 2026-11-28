@@ -2342,3 +2342,78 @@ test("mergeMembers: con la titular fuera de los miembros, todos se agregan aunqu
   const g = { nombres: "", apellidos: "", personas: [{ titular: true, taxes: true, cobertura: true }] };
   assert.equal(N.mergeMembers(g, ["LUCIA MENDEZ RIVAS", "TOMAS MENDEZ RIVAS"]), 1);
 });
+
+test("cobertura detenida: la madre, dueña de la cuenta, no se cancela; una línea por hijo y sus archivos", () => {
+  const fields = X.extract(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "OC My Plans & Programs Stopped Coverage.txt"), "utf8"), "document.pdf", "oc").fields;
+  const f = { nombres: fields.titularCuenta, apellidos: "", personas: [{ titular: true, taxes: true, cobertura: false }] };
+  N.mergeMembers(f, fields.miembros.split("\n"), true);
+  const d = make(Object.assign({ line: "oc", outcome: "cancelada", gestion: "renovacion", codigoQ: "5678", compania: fields.compania,
+    anio: fields.anio, efectiva: fields.efectiva, tipoCancel: fields.cancelacion, grupos: fields.grupos }, f, { apellidos: "PARDO" }));
+  assert.match(N.buildNote(d), /Se cancela la renovación OC 2027 con FB[\s\S]*Miembros en la cancelación: 3 \(Bruno, Elian, Dario\)\./);
+  assert.deepEqual(N.buildReport(d).split("\n").map((l) => l.split(" - ").slice(1, 3).join(" - ")),
+    ["Pardo, Bruno - Renew OC FB 2027_Cancelled", "Pardo, Elian - Renew OC FB 2027_Cancelled", "Pardo, Dario - Renew OC FB 2027_Cancelled"]);
+  assert.equal(nameOf(d, "plans"), "Pardo, Nadia - OC_My Plans & Programs FB 2027 JAN CANCELLED");
+});
+
+test("cancelación sin la titular en ningún plan: con un solo plan, la línea va a quien tiene la póliza", () => {
+  const caso = (kids, extra) => {
+    const f = { nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true, taxes: true, cobertura: false }] };
+    N.mergeMembers(f, kids, true);
+    return make(Object.assign({ line: "oc", outcome: "cancelada", gestion: "renovacion", codigoQ: "5678", compania: "FLORIDA BLUE",
+      anio: "2027", efectiva: "01/01/2027", grupos: [{ miembros: kids }] }, f, extra));
+  };
+  const line = (d) => N.buildReport(d).split(" - ")[1] + (/ (\+\d+)$/.exec(N.buildReport(d)) || ["", ""])[0];
+  const uno = caso(["BRUNO PARDO"]);
+  assert.equal(line(uno), "Pardo, Bruno");
+  assert.match(N.buildNote(uno), /Miembros en la cancelación: 1 \(Bruno\)\./);
+  assert.equal(line(caso(["BRUNO PARDO", "ELIAN PARDO", "DARIO PARDO"])), "Pardo, Bruno +2");
+  assert.equal(nameOf(uno, "plans"), "Pardo, Nadia - OC_My Plans & Programs FB 2027 JAN CANCELLED");
+  /* la titular en el plan, aunque siga en la póliza, conserva su línea */
+  const enPlan = make({ line: "oc", outcome: "cancelada", codigoQ: "5678", compania: "FLORIDA BLUE", anio: "2027", nombres: "NADIA", apellidos: "PARDO",
+    personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "BRUNO PARDO", taxes: true, cobertura: true }], grupos: [{ miembros: ["NADIA PARDO", "BRUNO PARDO"] }] });
+  assert.equal(line(enPlan), "Pardo, Nadia");
+  /* sin el apellido de la titular, se avisa antes de copiar */
+  assert.ok(N.warnings(caso(["BRUNO PARDO"], { apellidos: "" }), "").some((w) => /apellido del titular/.test(w)));
+  assert.ok(!N.warnings(uno, "").some((w) => /apellido del titular/.test(w)));
+});
+
+test("cancelación: si My Plans ya dice quién es el titular, conserva su línea; sin aviso de apellido cuando aplica el cónyuge", () => {
+  const d = make({ line: "oc", outcome: "cancelada", codigoQ: "5678", compania: "FLORIDA BLUE", anio: "2027", nombres: "MARIA", apellidos: "LOPEZ GARCIA",
+    titularPlan: "MARIA LOPEZ", grupos: [{ miembros: ["MARIA LOPEZ", "JOSE PEREZ"] }],
+    personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "MARIA LOPEZ", taxes: true, cobertura: false }, { nombre: "JOSE PEREZ", taxes: true, cobertura: true }] });
+  assert.equal(N.buildReport(d).split(" - ")[1], "Lopez Garcia, Maria");
+  assert.ok(!/Miembros en la cancelación: 1/.test(N.buildNote(d)));
+  const sp = make({ line: "oc", outcome: "enviada", nombres: "NADIA", apellidos: "",
+    personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "CARLOS PARDO", parentesco: "Cónyuge", taxes: true, cobertura: true }] });
+  assert.ok(!N.warnings(sp, "").some((w) => /apellido del titular/.test(w)));
+});
+
+test("cobertura terminada a mitad de año: Life Change, Terminated con el mes en que termina", () => {
+  const fields = X.extract(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "OC My Plans & Programs Terminated.txt"), "utf8"), "document.pdf", "oc").fields;
+  const f = { nombres: fields.nombreCuenta, apellidos: "", personas: [{ titular: true, taxes: true, cobertura: true }] };
+  N.mergeMembers(f, fields.miembros.split("\n"));
+  assert.deepEqual(f.personas.filter((p) => !p.titular).map((p) => p.nombre), ["CELIA"]);
+  const d = make(Object.assign({ line: "oc", outcome: "cancelada", gestion: fields.procesoCancel, codigoQ: "5678", compania: fields.compania,
+    anio: fields.anio, efectiva: fields.efectiva, tipoCancel: fields.cancelacion, fechaTermino: fields.fechaTermino, grupos: [{ miembros: ["RAMIRO", "CELIA"] }] }, f, { apellidos: "SALAZAR" }));
+  assert.match(N.buildNote(d), /Miembros en la cancelación: 2 \(Ramiro, Celia\)\./);
+  assert.match(N.buildReport(d), /^Q5678 - Salazar, Ramiro - OC Life Change Ambetter 2026_Terminated - .* \+1$/);
+  assert.equal(nameOf(d, "plans"), "Salazar, Ramiro - OC_My Plans & Programs Ambetter 2026 NOV TERMINATED");
+  /* la página solo trae nombres de pila: sin apellido se avisa */
+  assert.ok(N.warnings(Object.assign({}, d, { apellidos: "" }), "").some((w) => /apellido del titular/.test(w)));
+});
+
+test("otro cliente: la terminación trae solo nombres de pila", () => {
+  const page = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "OC My Plans & Programs Terminated.txt"), "utf8");
+  const res = X.extract(page, "document.pdf", "oc");
+  const held = (who, doc) => N.docConflicts(who, "oc", doc || res);
+  assert.deepEqual(held({ nombres: "BEATRIZ", apellidos: "DIAZ" }), ["otro cliente (RAMIRO, el caso es de BEATRIZ DIAZ)"]);
+  assert.deepEqual(held({ nombres: "RAMIRO", apellidos: "PEREZ" }), []);
+  /* el caso puede estar a nombre de alguien de la póliza o de su hogar */
+  assert.deepEqual(held({ nombres: "CELIA", apellidos: "PEREZ" }), []);
+  assert.deepEqual(held({ nombres: "INES", apellidos: "PEREZ", personas: [{ titular: true }, { nombre: "Celia Perez" }] }), []);
+  assert.deepEqual(held({}), []);
+  /* el titular de la cuenta que no está en la póliza */
+  const fuera = X.extract(page.replace("Ramiro     Menu", "Nadia     Menu"), "document.pdf", "oc");
+  assert.deepEqual(held({ nombres: "BEATRIZ", apellidos: "DIAZ" }, fuera), ["otro cliente (NADIA, el caso es de BEATRIZ DIAZ)"]);
+  assert.deepEqual(held({ nombres: "NADIA", apellidos: "DIAZ" }, fuera), []);
+});
