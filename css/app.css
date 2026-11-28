@@ -1118,6 +1118,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   .person-head { flex-wrap: wrap; row-gap: 4px; }
   .person-toggle { flex: 1 1 100%; }
   .person-tags { margin-left: 22px; }
+  .person-head input.person-q { margin-left: 22px; }
   .person-head > .icon-btn { margin-left: auto; }
   .person-body { padding-left: 14px; }
   .plan-item .mini:first-child, .mini.w-date, .mini.w-money { width: auto; flex: 1 1 130px; }
