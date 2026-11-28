@@ -3154,7 +3154,7 @@
 
   function caseIdentity() {
     var f = S.f;
-    return { nombres: f.nombres, apellidos: f.apellidos, compania: f.compania, confirmacion: f.confirmacion, appId: f.appId, poliza: f.poliza };
+    return { nombres: f.nombres, apellidos: f.apellidos, compania: f.compania, confirmacion: f.confirmacion, appId: f.appId, poliza: f.poliza, personas: f.personas };
   }
 
   /* Usa un documento leído: si no coincide con el caso (otro cliente, otra
@@ -3290,7 +3290,7 @@
     delete fields.escritura;
     /* lo que va a las listas o a los selectores se aparta del resto */
     var special = {};
-    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta"].forEach(function (k) {
+    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila"].forEach(function (k) {
       if (k in fields) { special[k] = fields[k]; delete fields[k]; }
     });
     /* "You've stopped your Marketplace coverage" (la renovación, Cancelada) o

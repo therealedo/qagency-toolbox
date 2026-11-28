@@ -508,7 +508,7 @@ const OC_DOCS = {
      tarjeta que termina ese día (Ambetter), no la que se cambió en febrero */
   "OC My Plans & Programs Terminated": { type: "oc_plans", net: "plans", fields: { plan: "Elite Bronze", planId: "49004FL0010004",
     telCompania: "(877) 687-1169", prima: "$0.00", appId: "1234567891", compania: "AMBETTER", anio: "2026", efectiva: "03/01/2026",
-    cancelacion: "terminated", procesoCancel: "cambio", fechaTermino: "11/20/2026", nombreCuenta: "RAMIRO", miembros: "RAMIRO\nCELIA" } },
+    cancelacion: "terminated", procesoCancel: "cambio", fechaTermino: "11/20/2026", soloPila: true, nombreCuenta: "RAMIRO", miembros: "RAMIRO\nCELIA" } },
   /* "You've stopped your Marketplace coverage for 2027": no se renueva. La
      cobertura que se cancela es la de 2027 (no la de las tarjetas, 2026); la
      madre, dueña de la cuenta, no aplica y cada hijo tiene su grupo */
@@ -674,6 +674,33 @@ test("My Plans terminada: antes de empezar es Cancelada; dos tarjetas que termin
   const juntas = X.extract(page.replace("Ended on Feb 28, 2026", "Ended on Nov 20, 2026"), "document.pdf", "oc").fields;
   assert.deepEqual(juntas.grupos.map((g) => [g.compania, g.miembros]), [["UNITED HEALTHCARE", ["CELIA", "RAMIRO"]], ["AMBETTER", ["CELIA", "RAMIRO"]]]);
   assert.equal(X.extract(page.replace("You’ve successfully canceled all your coverage", "If you’ve successfully canceled all your coverage, check your plan."), "document.pdf", "oc").fields.cancelacion, undefined);
+});
+
+test("My Plans terminada: con tres o más, los nombres sobre la fecha no se pierden", () => {
+  const page = fixture("OC My Plans & Programs Terminated");
+  const record = /Mar 1 – Nov 20,[^@]*?2026 +Ramiro/;
+  const pad = " ".repeat(45), money = "$2,300.00    $2,300.00         $0.00        ";
+  const tres = [pad + "Ramiro,", "Mar 1 – Nov 20,", money + "Celia,", "2026", pad + "Lucia"];
+  const f = X.extract(page.replace(record, () => tres.join("\n")), "document.pdf", "oc").fields;
+  assert.deepEqual([f.miembros, f.nombreCuenta, f.titularCuenta], ["RAMIRO" + "\n" + "CELIA" + "\n" + "LUCIA", "RAMIRO", undefined]);
+  /* varios periodos: los del último, aunque su primer nombre quede sobre la fecha */
+  const dos = [pad + "Celia,", "Mar 1 – Jun 30,", money + "Ramiro,", "2026", pad + "Mateo",
+    pad + "Celia,", "Jul 1 – Nov 20,", money + "Ramiro", "2026"];
+  assert.equal(X.extract(page.replace(record, () => dos.join("\n")), "document.pdf", "oc").fields.miembros, "RAMIRO" + "\n" + "CELIA");
+});
+
+test("My Plans terminada: la sección Dental no entra en los nombres ni es un grupo", () => {
+  const page = fixture("OC My Plans & Programs Terminated");
+  const dental = (head, ends) => page.replace("Contact us", () => [head, "Ended on " + ends, "Ameritas Dental Basic",
+    "You pay $45.00/month", "Plan ID: 12345FL0030001", "Ameritas", "Mailing Address", "Coverage record", "Premium tax",
+    "Coverage dates     Premium                    You pay   Members", "credit",
+    "Jan 1 – Mar 31,                              Celia,", "$45.00       $0.00             $45.00",
+    "2026                              Ramiro", "Contact us"].join("\n"));
+  [["Dental", "Mar 31, 2026"], ["Dental", "Nov 20, 2026"], ["preferences               Dental", "Nov 20, 2026"]].forEach(([head, ends]) => {
+    const f = X.extract(dental(head, ends), "document.pdf", "oc").fields;
+    assert.deepEqual([f.miembros, f.nombreCuenta, f.grupos, f.plan, f.compania],
+      ["RAMIRO" + "\n" + "CELIA", "RAMIRO", undefined, "Elite Bronze", "AMBETTER"], head + " " + ends);
+  });
 });
 
 test("My Plans: la cobertura detenida se reconoce aunque el título venga partido y con apóstrofo recto", () => {

@@ -861,11 +861,17 @@
      otra. Las personas están en "Coverage record", solo con el nombre */
   var ENDED_RE = /^ended on\s+(.+)$/i;
   var RECORD_ROW = /^\s*([A-Z][a-z]{2,8})\.?\s+(\d{1,2})\s*[–—-]\s*[A-Z][a-z]{2,8}\.?\s+\d{1,2},/;
-  var NAME_CELL = /^[A-Za-zÁÉÍÓÚÑÜáéíóúñü][A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\- ]*,?$/;
+  var NAME_CELL = /^[A-Za-zÁÉÍÓÚÑÜáéíóúñü][A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-, ]*$/;
   var NOT_NAME = /^(members|credit|premium tax|premium|coverage dates|you pay|coverage record|mailing address)$/i;
+  function endedHead(l) {
+    var cells = mainCells(l || "");
+    return cells.length ? cells[0].match(ENDED_RE) : null;
+  }
   function endedCard(card, year) {
     var c = { end: card.end, plan: "", planId: "", tel: "", start: "", miembros: [] };
-    var name = [], row = null, rows = [], at = -1;
+    /* cells: las celdas de nombre del "Coverage record" (antes no: "Ambetter
+       Health" también son letras); periods: dónde va la fecha de cada uno */
+    var name = [], cells = [], periods = [], record = false, at = -1;
     card.lines.forEach(function (l, i) {
       var id = l.match(HIOS_RE), from = l.match(RECORD_ROW);
       if (id && at < 0) { at = i; c.planId = id[1] + (id[2] ? "-" + id[2] : ""); }
@@ -873,44 +879,63 @@
       var tel = !c.tel && /(?:^|\s)(?:1[-.\s]?)?\(?([2-9]\d{2})\)?[-.\s]?(\d{3})[-.\s](\d{4})(?=\s|$)/.exec(l);
       if (tel) { c.tel = "(" + tel[1] + ") " + tel[2] + "-" + tel[3]; }
       if (from) {
-        row = { names: [] };
-        rows.push(row);
+        periods.push(cells.length);
         var start = U.parseDate(from[1] + " " + from[2] + ", " + year) || U.parseDateWords(from[1] + " " + from[2] + ", " + year);
         if (start && !c.start) { c.start = start; }
       }
-      if (row) {
-        mainCells(l).forEach(function (x) { if (NAME_CELL.test(x) && !NOT_NAME.test(x)) { row.names.push(x); } });
+      if (from || /\bcoverage (record|dates)\b/i.test(l)) { record = true; }
+      if (record) {
+        mainCells(l).forEach(function (x) { if (NAME_CELL.test(x) && !NOT_NAME.test(x)) { cells.push(x); } });
       }
     });
     c.plan = U.collapse(name.join(" "));
-    /* los del último periodo: quienes tienen la póliza al terminar */
-    var last = rows.filter(function (r) { return r.names.length; }).pop();
-    if (last) {
-      c.miembros = last.names.join(" ").split(",").map(function (n) { return U.collapse(n).toUpperCase(); }).filter(Boolean);
+    /* los del último periodo: quienes tienen la póliza al terminar. La tabla
+       centra cada celda, así que con tres o más los primeros nombres quedan
+       sobre la fecha: con varios periodos, el último empieza después del
+       último nombre sin coma (el que cierra la lista anterior) */
+    var first = 0;
+    for (var k = periods.length > 1 ? periods[periods.length - 1] - 1 : -1; k >= 0; k--) {
+      if (!/,$/.test(cells[k])) { first = k + 1; break; }
+    }
+    if (periods.length) {
+      c.miembros = cells.slice(first).join(" ").split(",").map(function (n) { return U.collapse(n).toUpperCase(); }).filter(Boolean);
     }
     var doc = makeDoc(card.lines.join("\n"));
     c.prima = planPay(doc) || "";
     c.compania = carrierIn("oc", c.plan + "\n" + doc.flat);
+    /* manda el encabezado de la sección; sin encabezado, el nombre del plan */
+    c.dental = card.section ? card.section === "dental" : /\bdental\b/i.test(c.plan);
     return c;
   }
   function terminatedPlans(doc) {
     var said = pageSays(doc, /\byou(?:['’]ve| have) successfully canceled all your coverage\b/ig);
     if (!said) { return null; }
-    var cards = [], card = null;
-    doc.lines.forEach(function (l) {
-      var cells = mainCells(l), head = cells.length && cells[0].match(ENDED_RE), d = head && datesIn(head[1])[0];
-      if (d) { card = { end: d.value, lines: [] }; cards.push(card); return; }
+    var cards = [], card = null, section = "";
+    var lines = doc.lines.filter(function (l) { return l.trim(); });
+    lines.forEach(function (l, i) {
+      /* "Health" o "Dental" sobre una tarjeta: empieza otra sección (una
+         compañía partida en "Ambetter" / "Health" no lleva "Ended on" debajo) */
+      var heading = PLAN_SECTION.exec(l);
+      if (heading && endedHead(lines[i + 1])) {
+        section = /dental/i.test(heading[1]) ? "dental" : "health";
+        card = null;
+        return;
+      }
+      var head = endedHead(l), d = head && datesIn(head[1])[0];
+      if (d) { card = { end: d.value, section: section, lines: [] }; cards.push(card); return; }
       if (/\bContact us\b/.test(l)) { card = null; }
       if (card) { card.lines.push(l); }
     });
     var will = said.text.match(/your coverage will end on ([A-Za-z]+\.? \d{1,2}, 20\d\d)/i);
     var end = will ? (datesIn(will[1])[0] || {}).value : "";
     if (!end) {
-      end = cards.map(function (c) { return c.end; }).sort(function (a, b) { return sortKey(a) < sortKey(b) ? -1 : 1; }).pop() || "";
+      end = cards.filter(function (c) { return c.section !== "dental"; }).map(function (c) { return c.end; })
+        .sort(function (a, b) { return sortKey(a) < sortKey(b) ? -1 : 1; }).pop() || "";
     }
     if (!end) { return null; }
     var year = end.slice(-4);
-    var now = cards.filter(function (c) { return c.end === end; }).map(function (c) { return endedCard(c, year); });
+    var now = cards.filter(function (c) { return c.end === end; }).map(function (c) { return endedCard(c, year); })
+      .filter(function (c) { return !c.dental; });
     var f = {};
     var first = now[0] || { plan: "", planId: "", tel: "", miembros: [] };
     if (first.plan) { f.plan = first.plan; }
@@ -940,6 +965,8 @@
     var mine = owner ? names.filter(function (n) { return U.stripAccents(n) === owner; })[0] : "";
     if (mine) { names.splice(names.indexOf(mine), 1); names.unshift(mine); f.nombreCuenta = owner; }
     else if (owner && names.length) { f.titularCuenta = owner; }
+    /* aquí no hay apellidos: así se compara con el caso (docConflicts) */
+    if (f.nombreCuenta || f.titularCuenta) { f.soloPila = true; }
     if (names.length) { f.miembros = names.join("\n"); }
     if (now.length > 1) {
       f.grupos = now.map(function (c) { return { plan: c.plan, planId: c.planId, prima: c.prima, compania: c.compania, miembros: c.miembros }; });

@@ -2039,7 +2039,15 @@
        del caso ni ningún miembro tiene sus apellidos (el caso puede estar a
        nombre del cónyuge que aplica); sin apellidos en el caso, si su nombre
        no es el de ningún miembro. JR, SR, II no son apellidos. */
-    if (!other && !apDoc.length && !nameWords(d.nombres).length && val(d.titularCuenta)) {
+    /* La de una terminación (soloPila) no trae apellidos: es otro cliente si
+       ningún nombre del caso ni de su hogar es el titular de la cuenta ni un
+       miembro */
+    if (!other && d.soloPila) {
+      var account = val(d.nombreCuenta) || val(d.titularCuenta);
+      var ours = nameWords([f.nombres].concat((f.personas || []).map(function (p) { return p.nombre; })).join(" "));
+      other = disjoint(ours, nameWords([account].concat(U.parseList(d.miembros)).join(" ")));
+      if (other) { d = Object.assign({}, d, { nombres: account }); }
+    } else if (!other && !apDoc.length && !nameWords(d.nombres).length && val(d.titularCuenta)) {
       var all = [], sur = [], mine = nameWords(f.nombres);
       U.parseList(d.miembros).forEach(function (m) {
         var w = nameWords(m).filter(function (x) { return !SUFFIX.test(x); });

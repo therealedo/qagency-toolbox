@@ -2401,3 +2401,19 @@ test("cobertura terminada a mitad de año: Life Change, Terminated con el mes en
   /* la página solo trae nombres de pila: sin apellido se avisa */
   assert.ok(N.warnings(Object.assign({}, d, { apellidos: "" }), "").some((w) => /apellido del titular/.test(w)));
 });
+
+test("otro cliente: la terminación trae solo nombres de pila", () => {
+  const page = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "OC My Plans & Programs Terminated.txt"), "utf8");
+  const res = X.extract(page, "document.pdf", "oc");
+  const held = (who, doc) => N.docConflicts(who, "oc", doc || res);
+  assert.deepEqual(held({ nombres: "BEATRIZ", apellidos: "DIAZ" }), ["otro cliente (RAMIRO, el caso es de BEATRIZ DIAZ)"]);
+  assert.deepEqual(held({ nombres: "RAMIRO", apellidos: "PEREZ" }), []);
+  /* el caso puede estar a nombre de alguien de la póliza o de su hogar */
+  assert.deepEqual(held({ nombres: "CELIA", apellidos: "PEREZ" }), []);
+  assert.deepEqual(held({ nombres: "INES", apellidos: "PEREZ", personas: [{ titular: true }, { nombre: "Celia Perez" }] }), []);
+  assert.deepEqual(held({}), []);
+  /* el titular de la cuenta que no está en la póliza */
+  const fuera = X.extract(page.replace("Ramiro     Menu", "Nadia     Menu"), "document.pdf", "oc");
+  assert.deepEqual(held({ nombres: "BEATRIZ", apellidos: "DIAZ" }, fuera), ["otro cliente (NADIA, el caso es de BEATRIZ DIAZ)"]);
+  assert.deepEqual(held({ nombres: "NADIA", apellidos: "DIAZ" }, fuera), []);
+});
