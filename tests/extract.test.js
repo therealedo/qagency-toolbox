@@ -23,7 +23,7 @@ test("My Plans & Programs", () => {
   });
 });
 
-test("Eligibility Letter: ingreso, hogar y documentos pedidos con persona y fecha tope", () => {
+test("Eligibility Letter: ingreso, hogar y documentos pedidos con persona y fecha límite", () => {
   const r = read("Eligibility Letter");
   assert.equal(r.type, "oc_elig");
   assert.equal(r.net, "eligibility");
@@ -37,7 +37,7 @@ test("Eligibility Letter: ingreso, hogar y documentos pedidos con persona y fech
 
 /* Aviso de muestra de CMS (nombres e IDs ficticios): cada fila de ACTION
    pide un documento, con un punto debajo de cada persona que debe enviarlo. */
-test("Eligibility Notice: los documentos que pide el Mercado, con persona y fecha tope", () => {
+test("Eligibility Notice: los documentos que pide el Mercado, con persona y fecha límite", () => {
   const r = read("OC Eligibility Notice Docs");
   assert.equal(r.type, "oc_elig");
   assert.equal(r.net, "eligibility");

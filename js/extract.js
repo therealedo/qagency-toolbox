@@ -629,7 +629,7 @@
     if (size) { f.hogar = size; }
 
     /* Documentos que pide el Mercado: las filas de ACTION del aviso o, en
-       otras cartas, por cada fila, la persona, el tipo y la fecha tope. Si
+       otras cartas, por cada fila, la persona, el tipo y la fecha límite. Si
        la carta no trae tabla, la fecha general. */
     var action = actionDocs(doc);
     if (action.length) { f.docs = action; return f; }
