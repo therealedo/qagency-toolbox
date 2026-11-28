@@ -642,6 +642,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 .person-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-name.empty { color: var(--ink-3); font-weight: 500; font-style: italic; }
 .person-rel { font-size: 11.5px; color: var(--ink-3); background: var(--inset); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.person-head input.person-q { width: 92px; flex: none; min-height: 30px; padding: 0 8px; font-size: 13px; }
 .person-tags { display: flex; align-items: center; gap: 6px; flex: none; }
 .tog {
   min-height: 28px; padding: 0 11px;
@@ -1117,6 +1118,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   .person-head { flex-wrap: wrap; row-gap: 4px; }
   .person-toggle { flex: 1 1 100%; }
   .person-tags { margin-left: 22px; }
+  .person-head input.person-q { margin-left: 22px; }
   .person-head > .icon-btn { margin-left: auto; }
   .person-body { padding-left: 14px; }
   .plan-item .mini:first-child, .mini.w-date, .mini.w-money { width: auto; flex: 1 1 130px; }

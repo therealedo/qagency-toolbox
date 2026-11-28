@@ -1473,10 +1473,28 @@
      minúsculas sin "@" esa letra solo puede ser la "@" ("rodri92Ogmail.com") */
   var WEBMAIL = "(?:gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|ymail)\\.com";
   var OCR_AT = new RegExp("(^|[\\s:<(])([a-z0-9][a-z0-9._%+-]*)[OQ©®](" + WEBMAIL + ")(?=$|[\\s>),;])");
+  /* El OCR también puede meter un espacio dentro del email
+     ("ana.ruiz1 86Ogmail.com"): si desde el principio de la celda cada pedazo
+     tiene una letra y en cada corte hay un número a los dos lados, es un solo
+     email. Una frase ("at help@…"), un teléfono o un "Apt3" delante no se
+     unen. */
+  var AT_PART = new RegExp("@|[OQ©®]" + WEBMAIL);
+  var LOCAL_PART = /^[A-Za-z0-9._%+-]*[A-Za-z][A-Za-z0-9._%+-]*$/;
+  function joinEmail(cell) {
+    var p = cell.split(" "), k = 0;
+    while (k < p.length && !AT_PART.test(p[k])) { k++; }
+    if (!k || k === p.length) { return cell; }
+    for (var i = 0; i < k; i++) {
+      if (!LOCAL_PART.test(p[i]) || !(/\d$/.test(p[i]) && /^\d/.test(p[i + 1]))) { return cell; }
+    }
+    return [p.slice(0, k + 1).join("")].concat(p.slice(k + 1)).join(" ");
+  }
   function vEmail(t) {
-    var m = String(t || "").match(/(^|[\s:<(])([A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?=$|[\s>),;])/);
+    /* las celdas (separadas por dos o más espacios) quedan en los impares */
+    var s = String(t || "").split(/(\s{2,}|\t)/).map(function (c, i) { return i % 2 ? c : joinEmail(c); }).join("");
+    var m = s.match(/(^|[\s:<(])([A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?=$|[\s>),;])/);
     if (m) { return m[2].toLowerCase(); }
-    m = String(t || "").match(OCR_AT);
+    m = s.match(OCR_AT);
     return m ? m[2] + "@" + m[3] : "";
   }
 
