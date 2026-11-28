@@ -3254,15 +3254,20 @@
        suyo al usarse */
     var pushed = entry.pushes ? pushedOutcome(entry) : "";
     function pushes(f) { return !f.held && !!f.pushes; }
-    if (S.outcomeBase && pushed && pushed === S.outcome && !S.files.some(function (f) { return pushes(f) && pushedOutcome(f) === pushed; })) {
+    /* el resultado de ahora lo puso un documento y ya ninguno lo pone */
+    function back(outcome) {
+      if (!S.outcomeBase || outcome !== S.outcome || S.files.some(function (f) { return pushes(f) && pushedOutcome(f) === outcome; })) { return; }
       S.outcome = S.outcomeBase.outcome; S.f.taskId = "";
-      if (pushed === "cancelada") { S.f.gestion = S.outcomeBase.gestion; delete S.chosen.gestionCancel; }
+      if (outcome === "cancelada") { S.f.gestion = S.outcomeBase.gestion; delete S.chosen.gestionCancel; }
       afterOutcomeChange();
     }
+    if (pushed) { back(pushed); }
     S.reapplying = true;
     /* en el orden en que se usaron («Usar igual» usa uno más tarde) */
     S.files.slice().sort(function (a, b) { return (a.seq || 1e9) - (b.seq || 1e9); }).forEach(function (f) { useFile(f); });
     S.reapplying = false;
+    /* también si al volver a usarlos el que lo ponía quedó apartado */
+    if (S.outcome === "cancelada" || S.outcome === "pendiente") { back(S.outcome); }
     if (!S.files.some(pushes)) { S.outcomeBase = null; }
     if (!S.files.some(lined)) { S.lineBase = ""; }
     /* lo que se vació (el proceso) vuelve a un valor válido */
@@ -3285,17 +3290,19 @@
     delete fields.escritura;
     /* lo que va a las listas o a los selectores se aparta del resto */
     var special = {};
-    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion"].forEach(function (k) {
+    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta"].forEach(function (k) {
       if (k in fields) { special[k] = fields[k]; delete fields[k]; }
     });
-    /* "You've stopped your Marketplace coverage": la nota pasa a Cancelación
-       de la renovación (Cancelada), como una cotización la pasa a Pendiente */
+    /* "You've stopped your Marketplace coverage" (la renovación, Cancelada) o
+       "You've successfully canceled all your coverage" (Terminada): la nota
+       pasa a Cancelación, como una cotización la pasa a Pendiente */
     /* al volver a usar los documentos, un resultado elegido a mano se queda */
     var byHand = S.reapplying && S.chosen.outcome === S.line + "/" + S.outcome;
     if (special.cancelacion && S.line === "oc" && !(byHand && S.outcome !== "cancelada")) {
       if (S.outcome !== "cancelada") { S.outcome = "cancelada"; S.f.taskId = ""; afterOutcomeChange(); applied++; }
-      /* la página es de la renovación; lo elegido a mano en la cancelación se queda */
-      if (!S.chosen.gestionCancel && S.f.gestion !== "renovacion") { S.f.gestion = "renovacion"; S.auto.gestion = true; }
+      /* la página dice qué proceso se cancela; lo elegido a mano en la cancelación se queda */
+      var proc = special.procesoCancel;
+      if (proc && !S.chosen.gestionCancel && S.f.gestion !== proc) { S.f.gestion = proc; S.auto.gestion = true; }
       if (!S.chosen.tipoCancel) { S.f.tipoCancel = special.cancelacion; S.auto.tipoCancel = true; }
     }
     /* Cotización de HealthSherpa: los planes van a Planes cotizados y la nota
@@ -3315,8 +3322,8 @@
       /* lo que vino de otro documento se reemplaza si este manda igual o más
          (el último documento soltado gana); un campo que sigue en su valor de
          una nota nueva (año, producto, plataforma, periodo, género) también */
-      /* el año que deja de renovarse manda sobre otra página de My Plans */
-      var mine = special.cancelacion && (k === "anio" || k === "efectiva") ? rank + 1 : rank;
+      /* el año y las fechas de la cancelación mandan sobre otra página de My Plans */
+      var mine = special.cancelacion && (k === "anio" || k === "efectiva" || k === "fechaTermino") ? rank + 1 : rank;
       var replaceable = S.auto[k] ? (S.auto[k] === "calc" || mine >= (S.rank[k] || 0))
         : DEFAULTABLE.indexOf(k) >= 0 && S.f[k] === freshFields()[k];
       if (!empty && !replaceable) { return; }
@@ -3329,6 +3336,8 @@
     /* el titular de la cuenta que no aplica (solo los hijos): sigue siendo el
        titular, sin cobertura; de pila mientras otro documento no traiga su
        nombre completo (cualquiera lo reemplaza) */
+    /* la página de una terminación solo trae los nombres de pila */
+    if (special.nombreCuenta && S.line === "oc" && !U.collapse(S.f.nombres)) { S.f.nombres = special.nombreCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
     var fuera = !!special.titularCuenta && S.line === "oc";
     if (fuera) {
       if (!U.collapse(S.f.nombres)) { S.f.nombres = special.titularCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }

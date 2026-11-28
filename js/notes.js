@@ -1856,8 +1856,10 @@
     var O = outcomeOf(d), w = [];
     if (!val(d.ini)) { w.push("Elige quién hace la nota (arriba a la derecha)."); }
     if (!val(d.nombres) && !val(d.apellidos)) { w.push("Falta el nombre del cliente."); }
-    /* My Plans & Programs solo trae el nombre de pila del titular que no aplica */
-    else if (d.line === "oc" && titularOf(d) && !titularOf(d).cobertura && !spouseInstead(d) && val(d.nombres) && !val(d.apellidos)) {
+    /* My Plans & Programs solo trae el nombre de pila del titular que no
+       aplica, y en una cancelación el de todos */
+    else if (d.line === "oc" && titularOf(d) && (esCancelacion(d) || !titularOf(d).cobertura) && !spouseInstead(d) &&
+             val(d.nombres) && !val(d.apellidos)) {
       w.push("Falta el apellido del titular (va en el nombre de los archivos).");
     }
     if (d.line === "oc") {

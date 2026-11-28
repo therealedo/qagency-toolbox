@@ -2387,3 +2387,17 @@ test("cancelación: si My Plans ya dice quién es el titular, conserva su línea
     personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "CARLOS PARDO", parentesco: "Cónyuge", taxes: true, cobertura: true }] });
   assert.ok(!N.warnings(sp, "").some((w) => /apellido del titular/.test(w)));
 });
+
+test("cobertura terminada a mitad de año: Life Change, Terminated con el mes en que termina", () => {
+  const fields = X.extract(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "OC My Plans & Programs Terminated.txt"), "utf8"), "document.pdf", "oc").fields;
+  const f = { nombres: fields.nombreCuenta, apellidos: "", personas: [{ titular: true, taxes: true, cobertura: true }] };
+  N.mergeMembers(f, fields.miembros.split("\n"));
+  assert.deepEqual(f.personas.filter((p) => !p.titular).map((p) => p.nombre), ["CELIA"]);
+  const d = make(Object.assign({ line: "oc", outcome: "cancelada", gestion: fields.procesoCancel, codigoQ: "5678", compania: fields.compania,
+    anio: fields.anio, efectiva: fields.efectiva, tipoCancel: fields.cancelacion, fechaTermino: fields.fechaTermino, grupos: [{ miembros: ["RAMIRO", "CELIA"] }] }, f, { apellidos: "SALAZAR" }));
+  assert.match(N.buildNote(d), /Miembros en la cancelación: 2 \(Ramiro, Celia\)\./);
+  assert.match(N.buildReport(d), /^Q5678 - Salazar, Ramiro - OC Life Change Ambetter 2026_Terminated - .* \+1$/);
+  assert.equal(nameOf(d, "plans"), "Salazar, Ramiro - OC_My Plans & Programs Ambetter 2026 NOV TERMINATED");
+  /* la página solo trae nombres de pila: sin apellido se avisa */
+  assert.ok(N.warnings(Object.assign({}, d, { apellidos: "" }), "").some((w) => /apellido del titular/.test(w)));
+});

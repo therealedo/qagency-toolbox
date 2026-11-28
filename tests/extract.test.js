@@ -490,12 +490,17 @@ const OC_DOCS = {
       { plan: "Clarity Silver", planId: "49004FL0010031", prima: "$45.10", compania: "AMBETTER", miembros: ["PEDRO MENDEZ RIVAS JR"] },
       { plan: "Everyday Bronze", planId: "49004FL0010002", prima: "$0.00", compania: "AMBETTER", miembros: ["INES MENDEZ RIVAS"] }
     ] } },
+  /* cancelada a mitad de año: Terminada el día que dice la página, con la
+     tarjeta que termina ese día (Ambetter), no la que se cambió en febrero */
+  "OC My Plans & Programs Terminated": { type: "oc_plans", net: "plans", fields: { plan: "Elite Bronze", planId: "49004FL0010004",
+    telCompania: "(877) 687-1169", prima: "$0.00", appId: "1234567891", compania: "AMBETTER", anio: "2026", efectiva: "03/01/2026",
+    cancelacion: "terminated", procesoCancel: "cambio", fechaTermino: "11/20/2026", nombreCuenta: "RAMIRO", miembros: "RAMIRO\nCELIA" } },
   /* "You've stopped your Marketplace coverage for 2027": no se renueva. La
      cobertura que se cancela es la de 2027 (no la de las tarjetas, 2026); la
      madre, dueña de la cuenta, no aplica y cada hijo tiene su grupo */
   "OC My Plans & Programs Stopped Coverage": { type: "oc_plans", net: "plans", fields: { cancelacion: "cancelled",
     planId: "30252FL0070062", telCompania: "(800) 352-2583", prima: "$262.80", appId: "1234567890", titularCuenta: "NADIA",
-    miembros: "BRUNO PARDO\nELIAN PARDO\nDARIO PARDO", efectiva: "01/01/2027", compania: "FLORIDA BLUE", anio: "2027",
+    procesoCancel: "renovacion", miembros: "BRUNO PARDO\nELIAN PARDO\nDARIO PARDO", efectiva: "01/01/2027", compania: "FLORIDA BLUE", anio: "2027",
     grupos: [
       { plan: "", planId: "30252FL0070062", prima: "$92.10", compania: "FLORIDA BLUE", miembros: ["BRUNO PARDO"] },
       { plan: "", planId: "30252FL0070062", prima: "$81.20", compania: "FLORIDA BLUE", miembros: ["ELIAN PARDO"] },
@@ -647,6 +652,15 @@ for (const [name, exp] of Object.entries(OC_DOCS)) {
     assert.equal(X.extract(fixture(name), "scan0001.pdf", "mc").type, exp.type);
   });
 }
+
+test("My Plans terminada: antes de empezar es Cancelada; dos tarjetas que terminan juntas son dos grupos", () => {
+  const page = fixture("OC My Plans & Programs Terminated");
+  const antes = X.extract(page.replace("Your coverage will end on November 20, 2026", "Your coverage will end on February 28, 2026").replace("Ended on Nov 20, 2026", "Ended on Feb 28, 2026").replace("Ended on Feb 28, 2026", "Ended on Jan 15, 2025"), "document.pdf", "oc").fields;
+  assert.deepEqual([antes.cancelacion, antes.fechaTermino, antes.efectiva], ["cancelled", undefined, "03/01/2026"]);
+  const juntas = X.extract(page.replace("Ended on Feb 28, 2026", "Ended on Nov 20, 2026"), "document.pdf", "oc").fields;
+  assert.deepEqual(juntas.grupos.map((g) => [g.compania, g.miembros]), [["UNITED HEALTHCARE", ["CELIA", "RAMIRO"]], ["AMBETTER", ["CELIA", "RAMIRO"]]]);
+  assert.equal(X.extract(page.replace("You’ve successfully canceled all your coverage", "If you’ve successfully canceled all your coverage, check your plan."), "document.pdf", "oc").fields.cancelacion, undefined);
+});
 
 test("My Plans: la cobertura detenida se reconoce aunque el título venga partido y con apóstrofo recto", () => {
   const text = fixture("OC My Plans & Programs Stopped Coverage").replace(/You’ve stopped your Marketplace coverage for 2027/, "You've stopped your Marketplace\ncoverage for 2027");
