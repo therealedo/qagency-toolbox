@@ -854,6 +854,30 @@
     var s = pageSays(doc, /\byou(?:['’]ve| have) stopped your marketplace coverage for (20[2-4]\d)\b/ig);
     return s ? s.m[1] : "";
   }
+  /* Sin ese título, lo dicen las tarjetas: "Active until Dec 31, 2026" es que
+     no habrá cobertura en 2027 (lo confirmó la agencia: siempre es así). Solo
+     cuando ninguna tarjeta de salud sigue "Active" o empieza; las dentales no
+     cuentan */
+  var CARD_STATUS = /^(active( until .+)?|initial enrollment|unpaid binder|pending( \w+){0,2})$/i;
+  var UNTIL_YEAR_END = /^active until dec(?:ember|\.)? 31, (20[2-4]\d)$/i;
+  function endingYear(doc) {
+    var dental = false, ends = "", stays = false;
+    var lines = doc.lines.filter(function (l) { return mainCells(l).length; });
+    lines.forEach(function (l, i) {
+      /* el encabezado es el que tiene una tarjeta debajo: un nombre de plan
+         partido puede dejar "Dental" solo en su línea */
+      var heading = PLAN_SECTION.exec(l);
+      if (heading && mainCells(lines[i + 1] || "").some(function (c) { return CARD_STATUS.test(c) || ENDED_RE.test(c); })) {
+        dental = /dental/i.test(heading[1]);
+      }
+      mainCells(l).forEach(function (cell) {
+        if (dental || !CARD_STATUS.test(cell)) { return; }
+        var until = UNTIL_YEAR_END.exec(cell);
+        if (until) { ends = until[1] > ends ? until[1] : ends; } else { stays = true; }
+      });
+    });
+    return ends && !stays ? String(+ends + 1) : "";
+  }
 
   /* "You've successfully canceled all your coverage": la cobertura del año
      termina en una fecha ("Your coverage will end on …"). Cuentan las
@@ -1037,10 +1061,11 @@
     if (st) { f.estado = { activo: "Active", pending: "Initial enrollment", pendiente: "Initial enrollment", "initial enrollment": "Initial enrollment" }[st[1].toLowerCase()] || U.titleCase(st[1]).replace("Binder", "binder"); }
     f.compania = carrierIn("oc", (f.plan || "") + "\n" + doc.flat);
     f.anio = planYear(doc) || (f.efectiva ? f.efectiva.slice(-4) : "");
-    /* "You've stopped your Marketplace coverage for 2027": no se renueva. Se
-       cancela la cobertura de ese año, que no llega a empezar (Cancelada); las
-       tarjetas de la página traen las fechas del año que termina */
-    var next = stoppedYear(doc);
+    /* "You've stopped your Marketplace coverage for 2027" (o las tarjetas
+       "Active until Dec 31, 2026"): no se renueva. Se cancela la cobertura de
+       ese año, que no llega a empezar (Cancelada); las tarjetas de la página
+       traen las fechas del año que termina */
+    var next = stoppedYear(doc) || endingYear(doc);
     if (next) { f.cancelacion = "cancelled"; f.procesoCancel = "renovacion"; f.anio = next; f.efectiva = "01/01/" + next; }
     if (/healthsherpa/i.test(doc.flat)) { f.plataforma = "HealthSherpa"; }
     else if (/healthcare\.gov|cuidadodesalud\.gov/i.test(doc.flat)) { f.plataforma = "MKPL"; }

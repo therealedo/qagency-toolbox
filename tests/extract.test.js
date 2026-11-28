@@ -704,11 +704,12 @@ test("My Plans terminada: la sección Dental no entra en los nombres ni es un gr
 });
 
 test("My Plans: la cobertura detenida se reconoce aunque el título venga partido y con apóstrofo recto", () => {
-  const text = fixture("OC My Plans & Programs Stopped Coverage").replace(/You’ve stopped your Marketplace coverage for 2027/, "You've stopped your Marketplace\ncoverage for 2027");
+  /* con las tarjetas "Active" solo el título puede decirlo */
+  const page = fixture("OC My Plans & Programs Stopped Coverage").split("Active until Dec 31, 2026").join("Active");
+  const text = page.replace(/You’ve stopped your Marketplace coverage for 2027/, "You've stopped your Marketplace\ncoverage for 2027");
   const f = X.extract(text, "document.pdf", "oc").fields;
   assert.deepEqual([f.cancelacion, f.anio, f.efectiva], ["cancelled", "2027", "01/01/2027"]);
   /* el menú de la izquierda entre las dos mitades del título */
-  const page = fixture("OC My Plans & Programs Stopped Coverage");
   const title = "You’ve stopped your Marketplace coverage for 2027";
   ["My plans &\nYou’ve stopped your Marketplace\nprograms\ncoverage for 2027",
     "My plan profile      You’ve stopped your Marketplace\nEligibility &        coverage for 2027",
@@ -723,6 +724,31 @@ test("My Plans: la cobertura detenida se reconoce aunque el título venga partid
   });
   /* una página normal no es una cancelación */
   assert.equal(X.extract(fixture("OC My Plans & Programs Groups"), "document.pdf", "oc").fields.cancelacion, undefined);
+});
+
+test("My Plans: «Active until Dec 31» es la cancelación del año siguiente aunque no esté el aviso", () => {
+  const page = fixture("OC My Plans & Programs Stopped Coverage");
+  /* la misma página impresa sin el aviso "You’ve stopped…" */
+  const sin = page.split("\n").filter((l) => !/stopped your Marketplace|coverage in these plans|automatically enrolled|If you want Marketplace|household had certain|next Open Enrollment/.test(l)).join("\n");
+  const f = X.extract(sin, "document.pdf", "oc").fields;
+  assert.deepEqual([f.cancelacion, f.procesoCancel, f.anio, f.efectiva], ["cancelled", "renovacion", "2027", "01/01/2027"]);
+  assert.deepEqual(f, X.extract(page, "document.pdf", "oc").fields);
+  const read = (text) => X.extract(text, "document.pdf", "oc").fields.cancelacion;
+  /* el menú de la izquierda en la misma línea que el estado */
+  assert.equal(read(sin.replace(/^Active until Dec 31, 2026/gm, "Exemptions                Active until Dec 31, 2026")), "cancelled");
+  /* una tarjeta de salud que sigue, o una fecha que no es fin de año */
+  assert.equal(read(sin.replace("Active until Dec 31, 2026", "Active")), undefined);
+  assert.equal(read(sin.replace("Active until Dec 31, 2026", "Initial enrollment")), undefined);
+  assert.equal(read(sin.split("Active until Dec 31, 2026").join("Active until Mar 31, 2026")), undefined);
+  const partes = sin.split("Active until Dec 31, 2026");
+  const dos = (estado) => partes[0] + "Active until Dec 31, 2026" + partes[1] + estado + partes[2] + estado + partes[3];
+  assert.equal(read(dos("Unpaid binder")), undefined);
+  /* un nombre de plan partido que deja «Dental» solo en su línea no abre la sección dental */
+  assert.equal(read(dos("Active").replace("Specialist Visits / $0 Labs / Rewards)", "Dental")), undefined);
+  /* el plan dental no decide: ni el que sigue ni el que termina */
+  const dental = (estado, texto) => texto.replace("Review your plan profile", () => ["Dental", estado, "Ameritas Dental Basic", "Plan ID: 12345FL0030001", "Review your plan profile"].join("\n"));
+  assert.equal(read(dental("Active", sin)), "cancelled");
+  assert.equal(read(dental("Active until Dec 31, 2026", sin.split("Active until Dec 31, 2026").join("Active"))), undefined);
 });
 
 test("App Summary: la dirección completa aunque la ciudad venga en la línea siguiente", () => {
