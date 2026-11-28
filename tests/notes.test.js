@@ -202,7 +202,7 @@ test("nota: ingresos por persona, documentos pedidos y pago", () => {
     pagoEstado: "PAYMENT", pagoMetodo: "Tarjeta CC", autopay: "On"
   }));
   assert.match(note, /\nSus ingresos anuales son \$32,000 \(Beatriz \$25,000, Juan \$7,000\)\. Son 3 en los taxes \(Beatriz, Juan, Ana\) y 2 pidiendo cobertura \(Beatriz, Juan\)\.\n/);
-  assert.match(note, /\nMKPL pide docs:\n- Ingresos \(Beatriz\) - fecha tope 02\/12\/2027 - Enviado: Pay stub\n- Estatus migratorio \(Juan\) - fecha tope 03\/01\/2027 - Pendiente\n/);
+  assert.match(note, /\nMKPL pide docs:\n- Ingresos \(Beatriz\) - fecha límite 02\/12\/2027 - Enviado: Pay stub\n- Estatus migratorio \(Juan\) - fecha límite 03\/01\/2027 - Pendiente\n/);
   assert.match(note, /\nLa app se hizo en el MKPL\.\nPago: Realizado - \$25\.40 el 02\/01\/2026 - Tarjeta CC\nAutoPay: On/);
 });
 
@@ -1120,12 +1120,12 @@ test("documentos del Mercado: las 11 inconsistencias de healthcare.gov", () => {
   assert.ok(C.MKPL_DOCS.every((c) => c.docs.length >= 2));
 });
 
-test("avisos de Obamacare: fecha tope, cobertura, conteo de taxes y motivo de cancelación", () => {
+test("avisos de Obamacare: fecha límite, cobertura, conteo de taxes y motivo de cancelación", () => {
   const w = N.warnings(make({ line: "oc", outcome: "enviada", codigoQ: "1", compania: "UHC", pagoEstado: "PAYMENT", hogarDoc: "4",
     personas: [{ titular: true, taxes: true, cobertura: false }], docs: [{ cat: "income", persona: "BEATRIZ DIAZ" }] }), "");
-  assert.ok(w.some((x) => /fecha tope de ingresos \(Beatriz\)/.test(x)));
+  assert.ok(w.some((x) => /fecha límite de ingresos \(Beatriz\)/.test(x)));
   const sent = N.warnings(make({ line: "oc", outcome: "enviada", docs: [{ cat: "immigration", persona: "BEATRIZ DIAZ", enviado: true }] }), "");
-  assert.ok(sent.some((x) => /fecha tope de estatus migratorio/.test(x)), "también si ya se envió");
+  assert.ok(sent.some((x) => /fecha límite de estatus migratorio/.test(x)), "también si ya se envió");
   assert.ok(w.some((x) => /quién pide cobertura/.test(x)));
   assert.ok(w.some((x) => /indica 4 en los taxes y la lista tiene 1/.test(x)));
   assert.ok(N.warnings(make({ line: "oc", outcome: "cancelada", compania: "UHC" }), "").some((x) => /motivo de la cancelación/.test(x)));

@@ -710,7 +710,7 @@
     if (!box) { return; }
     box.textContent = "";
     if (!S.f.docs.length) {
-      box.appendChild(el("p", "list-empty", S.f.net.eligibility ? "El Mercado no pide documentos. Si pide alguno, agrégalo aquí." : "Si el Mercado pide documentos, agrégalos aquí con su fecha tope."));
+      box.appendChild(el("p", "list-empty", S.f.net.eligibility ? "El Mercado no pide documentos. Si pide alguno, agrégalo aquí." : "Si el Mercado pide documentos, agrégalos aquí con su fecha límite."));
     }
     S.f.docs.forEach(function (x, i) {
       var cat = N.docsOf({ docs: [x] })[0] ? C.MKPL_DOCS.filter(function (c) { return c.v === x.cat; })[0] : null;
@@ -721,7 +721,7 @@
       var people = personOptions();
       if (U.collapse(x.persona) && !people.some(function (o) { return o.v === x.persona; })) { people.push({ v: x.persona, l: U.titleCase(x.persona) }); }
       row.appendChild(labeled("Persona", itemSelect("docs", i, "persona", x.persona, people)));
-      row.appendChild(labeled("Fecha tope", itemInput("docs", i, "fecha", x.fecha, { cls: "num", ph: "MM/DD/AAAA" }), "w-date"));
+      row.appendChild(labeled("Fecha límite", itemInput("docs", i, "fecha", x.fecha, { cls: "num", ph: "MM/DD/AAAA" }), "w-date"));
       row.appendChild(actBtn("remove-doc", i, "✕", "icon-btn tiny", "Quitar este documento"));
       item.appendChild(row);
       var row2 = el("div", "doc-row2");

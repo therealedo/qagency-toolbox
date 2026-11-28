@@ -906,7 +906,7 @@
       raw("MKPL pide docs:");
       docs.forEach(function (x) {
         var who = val(x.persona) ? " (" + first(x.persona) + ")" : "";
-        var due = U.parseDate(x.fecha) ? " - fecha tope " + U.parseDate(x.fecha) : "";
+        var due = U.parseDate(x.fecha) ? " - fecha límite " + U.parseDate(x.fecha) : "";
         raw("- " + docCat(x.cat).label + who + due + " - " + (x.enviado ? "Enviado" + (val(x.doc) ? ": " + val(x.doc) : "") : "Pendiente"));
       });
     } else if (d.net && d.net.eligibility) {
@@ -1892,7 +1892,7 @@
     }
     if (d.line === "oc" && O.id === "enviada") {
       docsOf(d).forEach(function (x) {
-        if (!U.parseDate(x.fecha)) { w.push("Docs: falta la fecha tope de " + docCat(x.cat).label.toLowerCase() + (val(x.persona) ? " (" + first(x.persona) + ")" : "") + "."); }
+        if (!U.parseDate(x.fecha)) { w.push("Docs: falta la fecha límite de " + docCat(x.cat).label.toLowerCase() + (val(x.persona) ? " (" + first(x.persona) + ")" : "") + "."); }
       });
       if (!conCobertura(d).length) { w.push("Hogar: marca quién pide cobertura."); }
       var hd = parseInt(d.hogarDoc, 10);
