@@ -2554,22 +2554,15 @@ test("hijos solos que My Plans & Programs escribe igual: cada uno su línea, su 
   assert.ok(N.warnings(dos, "").includes("Reporte: My Plans & Programs escribe igual a dos personas (Maria): revisa la compañía de cada línea."));
 });
 
-test("hermanos con el mismo primer nombre en un documento son dos personas", () => {
-  const f = { nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true, taxes: true, cobertura: false }] };
-  N.mergeMembers(f, ["JUAN CARLOS PARDO", "JUAN PABLO PARDO"], true);
-  assert.deepEqual(f.personas.slice(1).map((p) => p.nombre), ["JUAN CARLOS PARDO", "JUAN PABLO PARDO"]);
-  const g = { nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true }, { nombre: "JUAN PARDO", taxes: true, cobertura: true }] };
-  N.mergeHousehold(g, [{ nombre: "JUAN CARLOS PARDO", dob: "01/02/2010" }, { nombre: "JUAN PABLO PARDO", dob: "03/04/2012" }]);
-  assert.deepEqual(g.personas.slice(1).map((p) => p.dob), ["01/02/2010", "03/04/2012"]);
-  /* el mismo escrito con y sin el segundo nombre sigue siendo uno */
-  const h = { nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true }] };
-  N.mergeMembers(h, ["JUAN CARLOS PARDO", "JUAN PARDO"], true);
-  assert.equal(h.personas.length, 2);
-});
-
 test("SMS: dos con el mismo primer nombre se distinguen por el segundo", () => {
   const d = make({ line: "oc", outcome: "enviada", gestion: "nueva", compania: "AMBETTER", anio: "2027", nombres: "NADIA", apellidos: "PARDO",
     personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "JUAN CARLOS PARDO", cobertura: true }, { nombre: "JUAN PABLO PARDO", cobertura: true },
       { nombre: "ANA PARDO", cobertura: true }] });
   assert.match(N.buildSms(d), / de Juan Carlos, Juan Pablo y Ana con Ambetter\./);
+});
+
+test("SMS: nombres compuestos con «del» se distinguen enteros", () => {
+  const d = make({ line: "oc", outcome: "enviada", gestion: "nueva", compania: "AMBETTER", anio: "2027", nombres: "NADIA", apellidos: "PARDO",
+    personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "MARIA DEL CARMEN PARDO", cobertura: true }, { nombre: "MARIA DEL PILAR PARDO", cobertura: true }] });
+  assert.match(N.buildSms(d), / de Maria Del Carmen y Maria Del Pilar con Ambetter\./i);
 });

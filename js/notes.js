@@ -1316,29 +1316,18 @@
      y cobertura, salvo que el agente lo haya quitado. El primero es el
      titular cuando todavía no hay nombre en Zoho, salvo que el titular de la
      cuenta no sea ninguno de ellos (fuera: no aplica). */
-  /* Dos nombres de la misma lista de un documento con el mismo apellido y
-     distinto segundo nombre ("JUAN CARLOS PARDO" y "JUAN PABLO PARDO") son
-     dos personas, aunque los dos se parezcan a la misma del hogar. */
-  function otraDeLaLista(p, name, vistos) {
-    var b = words(name);
-    return vistos.some(function (v) {
-      var a = words(v.name);
-      return v.p === p && a.length > 2 && b.length > 2 && a[a.length - 1] === b[b.length - 1] && a[1] !== b[1];
-    });
-  }
   function mergeMembers(f, names, fuera) {
-    var added = 0, vistos = [];
+    var added = 0;
     f.personas = f.personas || [];
     if (names.length) { f.hogarPdf = true; }
     names.forEach(function (n, idx) {
       var found = findMember(f, n);
-      if (found && !otraDeLaLista(found, n, vistos)) { vistos.push({ p: found, name: n }); confirmMember(found, n); return; }
+      if (found) { confirmMember(found, n); return; }
       if (idx === 0 && !val(f.nombres) && !fuera) { return; }
       if (removedByAgent(f, n)) { return; }
       var nombre = upper(n);
       f.personas.push({ nombre: nombre, parentesco: "", taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "", auto: true,
                         orig: { nombre: nombre, taxes: true, cobertura: true } });
-      vistos.push({ p: f.personas[f.personas.length - 1], name: n });
       added++;
     });
     return added;
@@ -1366,15 +1355,13 @@
     return same(a, b);
   }
   function mergeHousehold(f, list, rank, weak) {
-    var n = 0, r = weak ? 0 : (rank == null ? 1 : rank), vistos = [];
+    var n = 0, r = weak ? 0 : (rank == null ? 1 : rank);
     f.personas = f.personas || [];
     /* una lista de personas con nombre es el hogar del documento */
     if (!weak && (list || []).some(function (x) { return val(x.nombre); })) { f.hogarPdf = true; }
     (list || []).forEach(function (x) {
       var keys = HOGAR_KEYS.filter(function (k) { return val(x[k]) && !(k === "parentesco" && x.titular); });
       var p = findMember(f, x.nombre, x.titular);
-      if (p && !x.titular && otraDeLaLista(p, x.nombre, vistos)) { p = null; }
-      if (p) { vistos.push({ p: p, name: x.nombre }); }
       if (!p) {
         if (x.titular || !val(x.nombre) || removedByAgent(f, x.nombre)) { return; }
         var nombre = upper(x.nombre), orig = { nombre: nombre, taxes: true, cobertura: true };
@@ -1382,7 +1369,6 @@
         keys.forEach(function (k) { p[k] = x[k]; orig[k] = x[k]; });
         FLAG_KEYS.forEach(function (k) { if (typeof x[k] === "boolean") { p[k] = x[k]; orig[k] = x[k]; } });
         f.personas.push(p);
-        vistos.push({ p: p, name: x.nombre });
         n++;
         return;
       }
@@ -1506,11 +1492,14 @@
   function deQuienes(d, en) {
     var t = titularOf(d);
     if (!t || t.cobertura || spouseInstead(d)) { return ""; }
-    var cov = conCobertura(d), plano = function (s) { return U.stripAccents(s).toUpperCase(); };
+    var cov = conCobertura(d);
     var ns = cov.map(function (p) {
-      /* dos con el mismo primer nombre: con el segundo (o el apellido) */
-      var repetido = cov.some(function (o) { return o !== p && plano(o.first) === plano(p.first); });
-      return repetido ? U.titleCase(p.name.split(" ").slice(0, 2).join(" ")) : p.first;
+      /* dos con el mismo primer nombre: tantas palabras del nombre como haga
+         falta para distinguirlos, sin cortar en "de" o "del" */
+      var w = words(p.name), n = 1;
+      var igual = function (o) { return o !== p && words(o.name).slice(0, n).join(" ") === w.slice(0, n).join(" "); };
+      while (n < w.length && (/^(DE|DEL|LA|LAS|LOS|Y)$/.test(w[n - 1]) || cov.some(igual))) { n++; }
+      return n === 1 ? p.first : U.titleCase(val(p.name).split(" ").slice(0, n).join(" "));
     });
     if (ns.length < 2) { return ns[0] || ""; }
     var last = ns[ns.length - 1];
