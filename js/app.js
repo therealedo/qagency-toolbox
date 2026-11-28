@@ -3754,12 +3754,12 @@
     }).catch(reportFail).then(function () { RP.busy = false; renderReport(); });
   }
   /* lo que se busca en el reporte: el código y el nombre de cada línea del
-     caso (grupos de cobertura, hijos solos); sin líneas, los del titular */
+     caso y, salvo con los hijos solos, también los del titular */
   function caseQueries() {
     var lineas = N.reportLines(data());
-    if (!lineas.length) {
+    if (!lineas.some(function (r) { return r.propio; })) {
       var q = U.collapse(S.f.codigoQ).replace(/^Q/i, "");
-      lineas = [{ code: S.f.codigoTipo === "Q" && q ? "Q" + q : "", name: N.zohoName(S.f) }];
+      lineas = lineas.concat([{ code: S.f.codigoTipo === "Q" && q ? "Q" + q : "", name: N.zohoName(S.f) }]);
     }
     return lineas.map(function (r) { return { code: /^Q(?!XXXX)./.test(r.code) ? r.code : "", name: r.name }; })
       .filter(function (x) { return x.code || x.name; });

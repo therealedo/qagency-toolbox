@@ -859,8 +859,10 @@ test("App Summary leído con OCR: la @ leída como O delante de gmail.com se rec
 test("App Summary leído con OCR: un email partido por un espacio junto a un número se une", () => {
   const withEmail = (e) => X.extract(fixture("OC App Summary OCR").replace("«abcde   Cexample.com", e), "a.pdf", "oc").fields.clienteEmail;
   assert.equal(withEmail("lauraramos1 86Ogmail.com"), "lauraramos186@gmail.com");
-  assert.equal(withEmail("laura.ramos 1990@gmail.com"), "laura.ramos1990@gmail.com");
-  assert.equal(withEmail("Laura1 ramos@example.com (home)"), "laura1ramos@example.com");
+  assert.equal(withEmail("lauraramos1 86@example.com (home)"), "lauraramos186@example.com");
+  /* con un número a un solo lado del corte es un dato delante, no se une */
+  ["B2", "Apt3", "Ste4", "Apt12", "FL33101", "A123456789", "Ext5", "W2"].forEach((t) => assert.equal(withEmail(t + " laura@example.com"), "laura@example.com", t));
+  assert.equal(withEmail("Apt3 lauraramosOgmail.com"), "lauraramos@gmail.com");
   /* una frase o un teléfono delante no son parte del email */
   assert.equal(withEmail("us at help@example.com"), "help@example.com");
   assert.equal(withEmail("305 555 0147 laura@example.com"), "laura@example.com");

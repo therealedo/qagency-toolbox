@@ -661,6 +661,15 @@
       ms.every(function (m) { return titularDe(d, m) === ""; });
   }
 
+  /* Varios miembros escritos igual que son, uno por uno, las mismas personas
+     del hogar con cobertura: sus lugares, o null. */
+  function escritosIgual(d, m) {
+    var q = quienes(d, m);
+    if (!q || q.none || q.n < 2 || q.n !== q.idx.length) { return null; }
+    if (!q.idx.every(function (j) { return !q.ps[j].titular && q.ps[j].cobertura; })) { return null; }
+    return q.idx.slice().sort(function (a, b) { return a - b; });
+  }
+
   /* Ni el titular ni un cónyuge tienen la cobertura (los hijos solos). En
      la cancelación «no tenerla» es no estar en la póliza que se cancela. */
   function soloHijos(d) {
@@ -687,11 +696,18 @@
     /* la persona de ahora: la del reparto guardado puede traer otro código */
     var ahora = function (p) { return p && !p.titular ? ps[p.pos] : null; };
     if (gs.length && hijos) {
+      var vistos = {};
       return [].concat.apply([], gs.map(function (g) {
         return (esCancelacion(d) ? cancelados(d, g) : g.miembros).map(function (m) {
-          var quien = ahora(personaMiembro(d, m));
-          return { name: personZoho(d, nombreMiembro(d, m), quien), delta: "", compania: g.compania,
-                   quien: quien, first: quien ? quien.first : first(m), propio: true };
+          var quien = ahora(personaMiembro(d, m)), igual = quien ? null : escritosIgual(d, m);
+          /* My Plans escribe igual a varios: a cada uno el suyo, en orden */
+          if (igual) {
+            var k = words(m).join(" ");
+            vistos[k] = vistos[k] || 0;
+            quien = ps[igual[vistos[k]++]] || null;
+          }
+          return { name: personZoho(d, quien ? quien.name : nombreMiembro(d, m), quien), delta: "", compania: g.compania,
+                   quien: quien, first: quien ? quien.first : first(m), propio: true, porOrden: !!igual };
         });
       }));
     }
@@ -741,7 +757,7 @@
       var q = r.quien, suyo = q && !q.titular ? codigoDe(q) : "";
       var code = suyo || (r.propio && d.codigoTipo !== "New" && d.codigoTipo !== "Sin Code" ? "QXXXX" : reportCode(d));
       return { code: code, name: r.name, delta: r.delta, compania: r.compania,
-               idx: q ? q.idx : -1, first: r.first, propio: !!r.propio };
+               idx: q ? q.idx : -1, first: r.first, propio: !!r.propio, porOrden: !!r.porOrden };
     });
   }
 
@@ -1300,18 +1316,29 @@
      y cobertura, salvo que el agente lo haya quitado. El primero es el
      titular cuando todavía no hay nombre en Zoho, salvo que el titular de la
      cuenta no sea ninguno de ellos (fuera: no aplica). */
+  /* Dos nombres de la misma lista de un documento con el mismo apellido y
+     distinto segundo nombre ("JUAN CARLOS PARDO" y "JUAN PABLO PARDO") son
+     dos personas, aunque los dos se parezcan a la misma del hogar. */
+  function otraDeLaLista(p, name, vistos) {
+    var b = words(name);
+    return vistos.some(function (v) {
+      var a = words(v.name);
+      return v.p === p && a.length > 2 && b.length > 2 && a[a.length - 1] === b[b.length - 1] && a[1] !== b[1];
+    });
+  }
   function mergeMembers(f, names, fuera) {
-    var added = 0;
+    var added = 0, vistos = [];
     f.personas = f.personas || [];
     if (names.length) { f.hogarPdf = true; }
     names.forEach(function (n, idx) {
       var found = findMember(f, n);
-      if (found) { confirmMember(found, n); return; }
+      if (found && !otraDeLaLista(found, n, vistos)) { vistos.push({ p: found, name: n }); confirmMember(found, n); return; }
       if (idx === 0 && !val(f.nombres) && !fuera) { return; }
       if (removedByAgent(f, n)) { return; }
       var nombre = upper(n);
       f.personas.push({ nombre: nombre, parentesco: "", taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "", auto: true,
                         orig: { nombre: nombre, taxes: true, cobertura: true } });
+      vistos.push({ p: f.personas[f.personas.length - 1], name: n });
       added++;
     });
     return added;
@@ -1339,13 +1366,15 @@
     return same(a, b);
   }
   function mergeHousehold(f, list, rank, weak) {
-    var n = 0, r = weak ? 0 : (rank == null ? 1 : rank);
+    var n = 0, r = weak ? 0 : (rank == null ? 1 : rank), vistos = [];
     f.personas = f.personas || [];
     /* una lista de personas con nombre es el hogar del documento */
     if (!weak && (list || []).some(function (x) { return val(x.nombre); })) { f.hogarPdf = true; }
     (list || []).forEach(function (x) {
       var keys = HOGAR_KEYS.filter(function (k) { return val(x[k]) && !(k === "parentesco" && x.titular); });
       var p = findMember(f, x.nombre, x.titular);
+      if (p && !x.titular && otraDeLaLista(p, x.nombre, vistos)) { p = null; }
+      if (p) { vistos.push({ p: p, name: x.nombre }); }
       if (!p) {
         if (x.titular || !val(x.nombre) || removedByAgent(f, x.nombre)) { return; }
         var nombre = upper(x.nombre), orig = { nombre: nombre, taxes: true, cobertura: true };
@@ -1353,6 +1382,7 @@
         keys.forEach(function (k) { p[k] = x[k]; orig[k] = x[k]; });
         FLAG_KEYS.forEach(function (k) { if (typeof x[k] === "boolean") { p[k] = x[k]; orig[k] = x[k]; } });
         f.personas.push(p);
+        vistos.push({ p: p, name: x.nombre });
         n++;
         return;
       }
@@ -1476,7 +1506,12 @@
   function deQuienes(d, en) {
     var t = titularOf(d);
     if (!t || t.cobertura || spouseInstead(d)) { return ""; }
-    var ns = conCobertura(d).map(function (p) { return p.first; });
+    var cov = conCobertura(d), plano = function (s) { return U.stripAccents(s).toUpperCase(); };
+    var ns = cov.map(function (p) {
+      /* dos con el mismo primer nombre: con el segundo (o el apellido) */
+      var repetido = cov.some(function (o) { return o !== p && plano(o.first) === plano(p.first); });
+      return repetido ? U.titleCase(p.name.split(" ").slice(0, 2).join(" ")) : p.first;
+    });
     if (ns.length < 2) { return ns[0] || ""; }
     var last = ns[ns.length - 1];
     /* «e» antes del sonido i: "e Ines", "e Hilda" */
@@ -1959,6 +1994,10 @@
         w.push("Reporte: falta el código Q del cliente.");
       }
       lineas.forEach(function (r) { if (r.propio && r.code === "QXXXX") { w.push("Reporte: falta el código Q de " + r.first + "."); } });
+      var porOrden = lineas.filter(function (r) { return r.porOrden; });
+      if (porOrden.some(function (r) { return porOrden.some(function (o) { return o.first === r.first && val(o.compania) !== val(r.compania); }); })) {
+        w.push("Reporte: My Plans & Programs escribe igual a dos personas (" + porOrden[0].first + "): revisa la compañía de cada línea.");
+      }
       if (!val(d.compania)) { w.push("Reporte: falta la compañía."); }
       if (!val(d.anio)) { w.push("Reporte: falta el año del plan."); }
     }

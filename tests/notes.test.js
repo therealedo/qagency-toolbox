@@ -2536,3 +2536,40 @@ test("SMS de app enviada: nombra a quienes tienen cobertura cuando el saludado n
   assert.match(N.buildSms(madre()), /Hemos completado su inscripción al seguro de salud 2027 con Ambetter\./);
   assert.match(N.buildSms(conyuge("NORA LEE KENT")), /^Estimada Nora: .*Hemos completado su inscripción al seguro de salud 2027 con Florida Blue\./);
 });
+
+test("hijos solos que My Plans & Programs escribe igual: cada uno su línea, su código y su casilla", () => {
+  const personas = [{ titular: true, taxes: true, cobertura: false },
+    { nombre: "MARIA JOSE PARDO", parentesco: "Hijo/a", taxes: true, cobertura: true, codigoQ: "111" },
+    { nombre: "MARIA FERNANDA PARDO", parentesco: "Hijo/a", taxes: true, cobertura: true, codigoQ: "222" }];
+  const caso = (outcome, extra) => make(Object.assign({ line: "oc", outcome, gestion: "nueva", codigoQ: "1234", compania: "AMBETTER", anio: "2027",
+    nombres: "NADIA", apellidos: "PARDO", personas, grupos: [{ compania: "AMBETTER", miembros: ["MARIA PARDO"] }, { compania: "AMBETTER", miembros: ["MARIA PARDO"] }] }, extra));
+  ["enviada", "cancelada"].forEach((outcome) => {
+    const d = caso(outcome);
+    assert.deepEqual(N.reportLines(d).map((r) => [r.idx, r.code]), [[1, "Q111"], [2, "Q222"]], outcome);
+    assert.deepEqual(codeWarnings(d), [], outcome);
+    assert.ok(!N.warnings(d, "").some((w) => /escribe igual/.test(w)), outcome);
+  });
+  /* en compañías distintas no se sabe cuál es de quién */
+  const dos = caso("enviada", { grupos: [{ compania: "AMBETTER", miembros: ["MARIA PARDO"] }, { compania: "MOLINA", miembros: ["MARIA PARDO"] }] });
+  assert.ok(N.warnings(dos, "").includes("Reporte: My Plans & Programs escribe igual a dos personas (Maria): revisa la compañía de cada línea."));
+});
+
+test("hermanos con el mismo primer nombre en un documento son dos personas", () => {
+  const f = { nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true, taxes: true, cobertura: false }] };
+  N.mergeMembers(f, ["JUAN CARLOS PARDO", "JUAN PABLO PARDO"], true);
+  assert.deepEqual(f.personas.slice(1).map((p) => p.nombre), ["JUAN CARLOS PARDO", "JUAN PABLO PARDO"]);
+  const g = { nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true }, { nombre: "JUAN PARDO", taxes: true, cobertura: true }] };
+  N.mergeHousehold(g, [{ nombre: "JUAN CARLOS PARDO", dob: "01/02/2010" }, { nombre: "JUAN PABLO PARDO", dob: "03/04/2012" }]);
+  assert.deepEqual(g.personas.slice(1).map((p) => p.dob), ["01/02/2010", "03/04/2012"]);
+  /* el mismo escrito con y sin el segundo nombre sigue siendo uno */
+  const h = { nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true }] };
+  N.mergeMembers(h, ["JUAN CARLOS PARDO", "JUAN PARDO"], true);
+  assert.equal(h.personas.length, 2);
+});
+
+test("SMS: dos con el mismo primer nombre se distinguen por el segundo", () => {
+  const d = make({ line: "oc", outcome: "enviada", gestion: "nueva", compania: "AMBETTER", anio: "2027", nombres: "NADIA", apellidos: "PARDO",
+    personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "JUAN CARLOS PARDO", cobertura: true }, { nombre: "JUAN PABLO PARDO", cobertura: true },
+      { nombre: "ANA PARDO", cobertura: true }] });
+  assert.match(N.buildSms(d), / de Juan Carlos, Juan Pablo y Ana con Ambetter\./);
+});

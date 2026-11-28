@@ -1475,8 +1475,9 @@
   var OCR_AT = new RegExp("(^|[\\s:<(])([a-z0-9][a-z0-9._%+-]*)[OQ©®](" + WEBMAIL + ")(?=$|[\\s>),;])");
   /* El OCR también puede meter un espacio dentro del email
      ("ana.ruiz1 86Ogmail.com"): si desde el principio de la celda cada pedazo
-     tiene una letra y en cada corte hay un número, es un solo email. Una
-     frase ("at help@…") o un teléfono delante no se unen. */
+     tiene una letra y en cada corte hay un número a los dos lados, es un solo
+     email. Una frase ("at help@…"), un teléfono o un "Apt3" delante no se
+     unen. */
   var AT_PART = new RegExp("@|[OQ©®]" + WEBMAIL);
   var LOCAL_PART = /^[A-Za-z0-9._%+-]*[A-Za-z][A-Za-z0-9._%+-]*$/;
   function joinEmail(cell) {
@@ -1484,7 +1485,7 @@
     while (k < p.length && !AT_PART.test(p[k])) { k++; }
     if (!k || k === p.length) { return cell; }
     for (var i = 0; i < k; i++) {
-      if (!LOCAL_PART.test(p[i]) || !(/\d$/.test(p[i]) || /^\d/.test(p[i + 1]))) { return cell; }
+      if (!LOCAL_PART.test(p[i]) || !(/\d$/.test(p[i]) && /^\d/.test(p[i + 1]))) { return cell; }
     }
     return [p.slice(0, k + 1).join("")].concat(p.slice(k + 1)).join(" ");
   }
