@@ -1386,6 +1386,65 @@ test("mergeHousehold: lo que el agente ya escribió se queda, y la diferencia co
   ]);
 });
 
+/* La tabla de asegurados de una aplicación suplementaria (`distintas`): cada
+   fila es otra persona, y una fila que no es la del titular nunca es él. */
+const hijas = [
+  { nombre: "JULIO MENA DUARTE", titular: true, dob: "05/09/1993" },
+  { nombre: "MARIA JOSE MENA OCHOA", dob: "03/04/2015" },
+  { nombre: "MARIA FERNANDA MENA OCHOA", dob: "08/09/2019" }
+];
+const julio = (personas, quitados) => ({ nombres: "JULIO", apellidos: "MENA DUARTE", quitados: quitados || [],
+  personas: [{ titular: true, taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "" }].concat(personas || []) });
+const nombres = (f) => f.personas.slice(1).map((p) => [p.nombre, p.dob]);
+const dos = [["MARIA JOSE MENA OCHOA", "03/04/2015"], ["MARIA FERNANDA MENA OCHOA", "08/09/2019"]];
+
+test("mergeHousehold suplementario: dos hermanas con el mismo primer nombre son dos personas", () => {
+  const f = julio();
+  N.mergeHousehold(f, hijas, 3, false, true);
+  N.mergeHousehold(f, hijas, 3, false, true);
+  assert.deepEqual(nombres(f), dos);
+  assert.deepEqual(f.personas.slice(1).map((p) => p.orig.dob), ["03/04/2015", "08/09/2019"]);
+  /* la que ya estaba es la suya, no la de la fila anterior */
+  const g = julio([{ nombre: "MARIA FERNANDA MENA OCHOA", taxes: true, cobertura: true, dob: "" }]);
+  N.mergeHousehold(g, hijas, 3, false, true);
+  assert.deepEqual(nombres(g), [dos[1], dos[0]]);
+});
+
+test("mergeHousehold suplementario: es la misma persona solo si las palabras del nombre corto están en el largo", () => {
+  /* dos aplicaciones, una por hermana */
+  const f = julio();
+  N.mergeHousehold(f, [hijas[0], hijas[1]], 3, false, true);
+  N.mergeHousehold(f, [hijas[0], hijas[2]], 3, false, true);
+  assert.deepEqual(nombres(f), dos);
+  /* con iniciales en otra aplicación siguen siendo las dos */
+  N.mergeHousehold(f, [{ nombre: "MARIA J MENA OCHOA" }, { nombre: "MARIA F MENA OCHOA" }], 3, false, true);
+  assert.equal(f.personas.length, 3);
+  /* la escrita a mano es la suya aunque otra fila venga antes */
+  const g = julio([{ nombre: "MARIA FERNANDA", taxes: true, cobertura: true, dob: "" }]);
+  N.mergeHousehold(g, hijas, 3, false, true);
+  assert.deepEqual(nombres(g), [["MARIA FERNANDA", "08/09/2019"], dos[0]]);
+  /* quitada con su nombre largo, no vuelve escrita más corta */
+  const h = julio([], ["ALBA ROSA MENA OCHOA"]);
+  N.mergeHousehold(h, [{ nombre: "ALBA MENA OCHOA" }, { nombre: "ALBA R MENA OCHOA" }], 3, false, true);
+  assert.deepEqual(nombres(h), []);
+});
+
+test("mergeHousehold suplementario: un hijo llamado como el titular no es el titular", () => {
+  const f = julio();
+  N.mergeHousehold(f, [{ nombre: "JULIO MENA DUARTE", dob: "03/04/2015", sexo: "o" }], 3, false, true);
+  assert.equal(f.personas[0].dob, "");
+  assert.deepEqual(nombres(f), [["JULIO MENA DUARTE", "03/04/2015"]]);
+});
+
+test("mergeHousehold suplementario: quien está escrito distinto sigue siendo uno, y quitar a una hermana no quita a la otra", () => {
+  const f = julio([{ nombre: "MARIA MENA", taxes: true, cobertura: true, dob: "" }]);
+  N.mergeHousehold(f, hijas.slice(0, 2), 3, false, true);
+  assert.deepEqual(nombres(f), [["MARIA MENA", "03/04/2015"]]);
+  const g = julio([], ["MARIA JOSE MENA OCHOA"]);
+  N.mergeHousehold(g, hijas, 3, false, true);
+  assert.deepEqual(nombres(g), [dos[1]]);
+});
+
 test("mergeHousehold: una persona ya confirmada vuelve a revisión solo si el documento trae un dato nuevo", () => {
   const f = casa([{ titular: true, taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "" }]);
   N.mergeHousehold(f, DOC_HOGAR);
@@ -2588,4 +2647,107 @@ test("hijos solos: My Plans & Programs lleva sus nombres de pila, con un plan o 
   assert.equal(nameOf(hijos({ grupos: [] }), "plans"), "Mendez Rivas, Rosalba_Lucia_Tomas_Pedro_Ines - OC_My Plans & Programs Ambetter 2027 JAN");
   /* los demás archivos, solo el titular */
   assert.ok(N.buildFileNames(hijos({ grupos: [] })).filter((f) => f.k !== "plans").every((f) => f.name.startsWith("Mendez Rivas, Rosalba - ")));
+});
+
+test("tablaAjena: un Jr escrito tras el nombre es el mismo Jr del final", () => {
+  const doc = { nombres: "", apellidos: "", personas: [{ nombre: "JULIO MENA DUARTE JR", titular: true }] };
+  assert.equal(N.tablaAjena({ nombres: "JULIO JR.", apellidos: "MENA DUARTE" }, doc), false);
+  assert.equal(N.tablaAjena({ nombres: "JULIO", apellidos: "MENA DUARTE" }, doc), true);
+});
+
+test("tablaAjena: la tabla de asegurados solo sirve si su titular es el del caso", () => {
+  const doc = (fila, nombres, apellidos) => ({ nombres: nombres || "", apellidos: apellidos || "",
+    personas: (fila ? [{ nombre: fila, titular: true }] : []).concat({ nombre: "ALBA ROSA MENA OCHOA" }) });
+  const caso = (nombres, apellidos) => ({ nombres: nombres, apellidos: apellidos });
+  /* la app asegura primero a la hija, o al cónyuge */
+  assert.equal(N.tablaAjena(caso("JULIO", "MENA DUARTE"), doc("ALBA ROSA MENA OCHOA")), true);
+  assert.equal(N.tablaAjena(caso("RAMON", "LUNA PRIETO"), doc("SILVIA LUNA PRIETO")), true);
+  /* la misma persona escrita más corta, con guion o con inicial */
+  assert.equal(N.tablaAjena(caso("Julio", "Mena"), doc("JULIO MENA DUARTE")), false);
+  assert.equal(N.tablaAjena(caso("ANA", "TORRES-RIVERA"), doc("ANA TORRES RIVERA")), false);
+  assert.equal(N.tablaAjena(caso("JULIO A.", "MENA DUARTE"), doc("JULIO ALBERTO MENA DUARTE")), false);
+  /* sin nombre en el caso vale el del documento */
+  assert.equal(N.tablaAjena(caso("", ""), doc("JULIO MENA DUARTE", "JULIO", "MENA DUARTE")), false);
+  assert.equal(N.tablaAjena(caso("", ""), doc("ALBA ROSA MENA OCHOA", "JULIO", "MENA DUARTE")), true);
+  /* sin la fila del titular decide el nombre del documento */
+  assert.equal(N.tablaAjena(caso("JULIO", "MENA DUARTE"), doc("", "JULIO", "MENA DUARTE")), false);
+  assert.equal(N.tablaAjena(caso("JULIO", "MENA DUARTE"), doc("")), true);
+  /* sin tabla no hay nada que apartar */
+  assert.equal(N.tablaAjena(caso("RAMON", "LUNA"), { nombres: "SILVIA", apellidos: "LUNA" }), false);
+});
+
+test("mergeHousehold suplementario: a quien el agente le corrigió el apellido no vuelve como otra persona", () => {
+  const filas = [hijas[0], { nombre: "ALBA ROSA MENA OCHOGA", dob: "06/15/2021" }];
+  const f = julio();
+  N.mergeHousehold(f, filas, 3, false, true);
+  const alba = f.personas[1];
+  alba.nombre = "ALBA ROSA MENA OCHOA";
+  delete alba.auto;
+  N.mergeHousehold(f, filas, 3, false, true);
+  assert.deepEqual(nombres(f), [["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
+  /* al quitar otro documento se vacía lo leído y se vuelve a usar la app */
+  delete alba.orig; delete alba.filled; alba.dob = "";
+  N.mergeHousehold(f, filas, 3, false, true);
+  assert.deepEqual(nombres(f), [["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
+});
+
+test("mergeHousehold suplementario: una fila reescrita con otra persona no recibe sus datos", () => {
+  const filas = [hijas[0], { nombre: "ALBA ROSA MENA OCHOA", dob: "06/15/2021" }];
+  const f = julio();
+  N.mergeHousehold(f, filas, 3, false, true);
+  Object.assign(f.personas[1], { nombre: "PEDRO MENA OCHOA", dob: "" });
+  delete f.personas[1].auto; delete f.personas[1].orig; delete f.personas[1].filled;
+  N.mergeHousehold(f, filas, 3, false, true);
+  assert.deepEqual(nombres(f), [["PEDRO MENA OCHOA", ""], ["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
+});
+
+test("mergeHousehold suplementario: el apellido con guion es el mismo, y lo quitado no vuelve", () => {
+  const f = julio([{ nombre: "SOFIA MENA-OCHOA", taxes: true, cobertura: true, dob: "" }]);
+  N.mergeHousehold(f, [hijas[0], { nombre: "SOFIA MENA OCHOA", dob: "06/15/2021" }], 3, false, true);
+  assert.deepEqual(nombres(f), [["SOFIA MENA-OCHOA", "06/15/2021"]]);
+  /* quitada del hogar: la app suplementaria no la devuelve */
+  const g = julio();
+  g.quitados = ["ALBA ROSA MENA OCHOA"];
+  N.mergeHousehold(g, [hijas[0], { nombre: "ALBA ROSA MENA OCHOA" }], 3, false, true);
+  assert.deepEqual(nombres(g), []);
+});
+
+test("mergeHousehold suplementario: la corrección se reconoce con dos aplicaciones que la escriben distinto", () => {
+  const larga = [hijas[0], { nombre: "ALBA ROSA MENA OCHOGA", dob: "06/15/2021" }];
+  const corta = [hijas[0], { nombre: "ALBA R MENA OCHOGA", dob: "06/15/2021" }];
+  const f = julio();
+  N.mergeHousehold(f, larga, 3, false, true);
+  N.mergeHousehold(f, corta, 3, false, true);
+  const alba = f.personas[1];
+  alba.nombre = "ALBA ROSA MENA OCHOA";
+  delete alba.auto; delete alba.orig; delete alba.filled; alba.dob = "";
+  N.mergeHousehold(f, larga, 3, false, true);
+  N.mergeHousehold(f, corta, 3, false, true);
+  assert.deepEqual(nombres(f), [["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
+});
+
+test("mergeHousehold suplementario: la corrección vale aunque otra aplicación no traiga el segundo nombre", () => {
+  const larga = [hijas[0], { nombre: "ALBA ROSA MENA OCHOGA", dob: "06/15/2021" }];
+  const corta = [hijas[0], { nombre: "ALBA MENA OCHOGA", dob: "06/15/2021" }];
+  const f = julio();
+  N.mergeHousehold(f, larga, 3, false, true);
+  N.mergeHousehold(f, corta, 3, false, true);
+  const alba = f.personas[1];
+  alba.nombre = "ALBA ROSA MENA OCHOA";
+  delete alba.auto;
+  N.mergeHousehold(f, corta, 3, false, true);
+  assert.deepEqual(nombres(f), [["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
+});
+
+test("mergeHousehold suplementario: escribir encima a una hermana no le pasa los datos de la otra", () => {
+  const filas = [hijas[0], hijas[1]];
+  for (const otra of ["MARIA FERNANDA MENA OCHOA", "MARIA LUZ PRIETO SANZ"]) {
+    const f = julio();
+    N.mergeHousehold(f, filas, 3, false, true);
+    const p = f.personas[1];
+    p.nombre = otra; p.dob = "";
+    delete p.auto; delete p.orig; delete p.filled;
+    N.mergeHousehold(f, filas, 3, false, true);
+    assert.deepEqual(nombres(f), [[otra, ""], dos[0]], otra);
+  }
 });

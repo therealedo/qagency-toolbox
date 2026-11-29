@@ -3297,6 +3297,13 @@
     var fields = Object.assign({}, res.fields);
     /* el Writing ID ya no se usa (basta el NPN): si un documento lo trae, se ignora */
     delete fields.escritura;
+    /* la aplicación suplementaria asegura primero a alguien que no es el
+       titular del caso: su tabla, su DOB y su sexo no se usan */
+    if (S.line === "supp" && N.tablaAjena(S.f, fields)) {
+      delete fields.personas; delete fields.dob; delete fields.genero;
+      /* ni su nombre reemplaza al titular que ya está: nombre y datos van juntos */
+      if (U.collapse(S.f.nombres + " " + S.f.apellidos)) { delete fields.nombres; delete fields.apellidos; }
+    }
     /* lo que va a las listas o a los selectores se aparta del resto */
     var special = {};
     ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila"].forEach(function (k) {
@@ -3369,13 +3376,18 @@
       applied += mergePlanes(special.planes);
     }
     var sent = [];
-    if (S.line === "oc") {
-      /* las personas del App Summary: parentesco, estatus, ingreso anual y DOB */
-      if (special.personas) { applied += N.mergeHousehold(S.f, special.personas, rank); }
-      /* el DOB del documento es del titular; el ingreso, del hogar (la carta
-         de elegibilidad): va al titular solo si nadie dijo el suyo */
-      var dob = U.parseDate(special.dob), ing = U.parseMoney(special.ingreso);
+    /* las personas del documento (App Summary; en suplementario, las que se
+       aseguran): parentesco, estatus, ingreso anual y DOB. El DOB del
+       documento es del titular. */
+    if (S.line === "oc" || S.line === "supp") {
+      if (special.personas) { applied += N.mergeHousehold(S.f, special.personas, rank, false, S.line === "supp"); }
+      var dob = U.parseDate(special.dob);
       if (dob) { applied += N.mergeHousehold(S.f, [{ titular: true, dob: dob }], rank); }
+    }
+    if (S.line === "oc") {
+      /* el ingreso es del hogar (la carta de elegibilidad): va al titular
+         solo si nadie dijo el suyo */
+      var ing = U.parseMoney(special.ingreso);
       if (ing) { applied += N.mergeHousehold(S.f, [{ titular: true, ingreso: ing }], rank, true); }
       if (special.hogar) { S.f.hogarDoc = special.hogar; }
       if (special.docs) { applied += N.mergeDocs(S.f, special.docs, sent, S.files); }
