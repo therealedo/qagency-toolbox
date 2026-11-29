@@ -1338,7 +1338,7 @@
     if (names.length) { f.hogarPdf = true; }
     names.forEach(function (n, idx) {
       var found = findMember(f, n);
-      if (found) { confirmMember(found, n); return; }
+      if (found) { delete found.soloSupp; confirmMember(found, n); return; }
       if (idx === 0 && !val(f.nombres) && !fuera) { return; }
       if (removedByAgent(f, n)) { return; }
       var nombre = upper(n);
@@ -1375,7 +1375,13 @@
   /* La misma persona escrita de dos formas: el mismo primer nombre y cada
      palabra del nombre corto (o su inicial) está en el largo. "Maria Jose" y
      "Maria Fernanda" no caben una en otra. */
-  function partes(s) { return words(String(s).replace(/\./g, "").replace(/-/g, " ").replace(/’/g, "'")); }
+  /* las palabras de un nombre, con el JR o III al final aunque venga tras el
+     nombre ("Julio Jr. Mena Duarte") */
+  function partes(s) {
+    var w = words(String(s).replace(/\./g, "").replace(/-/g, " ").replace(/’/g, "'"));
+    function sufijo(x, i) { return i > 0 && SUFFIX.test(x); }
+    return w.filter(function (x, i) { return !sufijo(x, i); }).concat(w.filter(sufijo));
+  }
   function cabe(a, b) {
     var x = partes(a), y = partes(b);
     var corto = x.length <= y.length ? x : y, largo = (corto === x ? y : x).slice();
@@ -1388,6 +1394,27 @@
       if (i < 0) { return false; }
       largo.splice(i, 1);
       return true;
+    });
+  }
+  /* una letra de más, de menos, cambiada, o dos al revés */
+  function casi(a, b) {
+    var i = 0;
+    while (i < a.length && a[i] === b[i]) { i++; }
+    if (a.length === b.length) {
+      return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+    }
+    var largo = a.length > b.length ? a : b, corto = largo === a ? b : a;
+    return largo.length - corto.length === 1 && largo.slice(i + 1) === corto.slice(i);
+  }
+  /* El nombre que el agente dejó es el de esa fila corregido: las mismas
+     palabras, salvo un error de tecleo en una que no es el nombre de pila.
+     Otro segundo nombre u otros apellidos son otra persona. */
+  function corregida(actual, fila) {
+    var x = partes(actual), y = partes(fila), errores = 0;
+    if (!x.length || x.length !== y.length || x[0] !== y[0] || suffixOf(x) !== suffixOf(y)) { return false; }
+    return x.every(function (w, i) {
+      if (w === y[i] || ((w.length === 1 || y[i].length === 1) && w[0] === y[i][0])) { return true; }
+      return ++errores === 1 && Math.max(w.length, y[i].length) >= 4 && casi(w, y[i]);
     });
   }
   /* La tabla de asegurados de una aplicación suplementaria solo sirve si su
@@ -1404,8 +1431,8 @@
   /* Quién de la lista ya está, cuando cada fila es otra persona: cada una del
      hogar recibe una sola fila, primero la de su nombre completo, y una fila
      que no es la del titular nunca es él (el hijo que se llama como el padre).
-     Quien tiene `fila` (la que lo trajo) sigue siendo esa fila aunque el
-     agente le corrija el apellido, no si escribió encima a otra persona. */
+     `filas` guarda cómo la escribió cada tabla que la trajo: sigue siendo esa
+     fila aunque el agente le corrija un error de tecleo. */
   function porFila(f, list) {
     var tomadas = [], quien = [];
     function libres() { return f.personas.filter(function (p) { return !p.titular && tomadas.indexOf(p) < 0; }); }
@@ -1416,7 +1443,7 @@
     list.forEach(function (x, i) {
       if (quien[i] || x.titular) { return; }
       tomar(i, libres().filter(function (p) {
-        return p.fila && sameName(p.fila, x.nombre) && partes(p.nombre)[0] === partes(x.nombre)[0];
+        return (p.filas || []).some(function (f) { return sameName(f, x.nombre); }) && corregida(p.nombre, x.nombre);
       })[0]);
     });
     list.forEach(function (x, i) {
@@ -1425,6 +1452,10 @@
       if (ps.length === 1) { tomar(i, ps[0]); }
     });
     return quien;
+  }
+  function recordarFila(p, name) {
+    p.filas = p.filas || [];
+    if (!p.filas.some(function (x) { return sameName(x, name); })) { p.filas.push(upper(name)); }
   }
   function mergeHousehold(f, list, rank, weak, distintas) {
     var n = 0, r = weak ? 0 : (rank == null ? 1 : rank);
@@ -1436,21 +1467,24 @@
       var keys = HOGAR_KEYS.filter(function (k) { return val(x[k]) && !(k === "parentesco" && x.titular); });
       var p = filas ? filas[i] : findMember(f, x.nombre, x.titular);
       if (!p) {
-        /* con filas distintas, quitar a una hermana no quita a la otra; lo
-           quitado en la línea suplementaria va aparte de lo de Obamacare */
-        var quitada = filas ? (f.quitadosSupp || []).some(function (q) { return cabe(q, x.nombre); }) : removedByAgent(f, x.nombre);
+        /* con filas distintas, quitar a una hermana no quita a la otra. Quien
+           solo vino de una tabla suplementaria va en su propia lista: quitarlo
+           no es un cambio de Obamacare ni impide que su documento lo traiga */
+        var quitada = filas ? (f.quitados || []).concat(f.quitadosSupp || []).some(function (q) { return cabe(q, x.nombre); })
+          : removedByAgent(f, x.nombre);
         if (x.titular || !val(x.nombre) || quitada) { return; }
         var nombre = upper(x.nombre), orig = { nombre: nombre, taxes: true, cobertura: true };
         p = { nombre: nombre, parentesco: "", taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "", auto: true, orig: orig };
         keys.forEach(function (k) { p[k] = x[k]; orig[k] = x[k]; });
         FLAG_KEYS.forEach(function (k) { if (typeof x[k] === "boolean") { p[k] = x[k]; orig[k] = x[k]; } });
-        if (filas) { p.fila = nombre; }
+        if (filas) { p.soloSupp = true; recordarFila(p, nombre); }
         f.personas.push(p);
         n++;
         return;
       }
       if (!weak) { confirmMember(p, x.nombre); }
-      if (filas && !x.titular) { p.fila = upper(x.nombre); }
+      /* un documento de Obamacare lo nombra: ya es de ese hogar */
+      if (filas && !x.titular) { recordarFila(p, x.nombre); } else if (!weak) { delete p.soloSupp; }
       p.orig = p.orig || {};
       p.filled = p.filled || {};
       keys.forEach(function (k) {
@@ -2235,10 +2269,9 @@
        miembro */
     if (!other && d.soloPila) {
       var account = val(d.nombreCuenta) || val(d.titularCuenta);
-      /* lo que otro documento agregó en otra línea (los asegurados de una
-         aplicación suplementaria) no dice de quién es esta página */
-      var otraLinea = !!res.line && res.line !== line;
-      var hogar = (f.personas || []).filter(function (p) { return !(otraLinea && p.auto); });
+      /* los asegurados que solo agregó una aplicación suplementaria (y nadie
+         tocó) no dicen de quién es esta página */
+      var hogar = (f.personas || []).filter(function (p) { return !(p.auto && p.soloSupp); });
       var ours = nameWords([f.nombres].concat(hogar.map(function (p) { return p.nombre; })).join(" "));
       other = disjoint(ours, nameWords([account].concat(U.parseList(d.miembros)).join(" ")));
       if (other) { d = Object.assign({}, d, { nombres: account }); }

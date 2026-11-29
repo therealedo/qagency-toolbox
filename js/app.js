@@ -113,7 +113,7 @@
       direccion: "", clienteTel: "", clienteEmail: "", idioma: "es",
       /* Cambios: personas de un documento que se quitaron y si el hogar vino de un documento */
       quitados: [], hogarPdf: false,
-      /* las quitadas en la línea suplementaria: no son cambios de Obamacare */
+      /* quitadas que solo trajo una aplicación suplementaria: no son cambios de Obamacare */
       quitadosSupp: [],
       /* filas de documentos o planes cotizados que el agente borró */
       descartados: []
@@ -887,7 +887,7 @@
       case "taxes": case "cobertura": ps[i][act] = !ps[i][act]; (ps[i].hand = ps[i].hand || {})[act] = true; delete ps[i].auto; renderPersonas(); break;
       case "remove-person":
         /* quitar a alguien que trajo un documento es un cambio */
-        if (ps[i].orig && ps[i].orig.nombre) { (S.line === "supp" ? S.f.quitadosSupp : S.f.quitados).push(ps[i].orig.nombre); }
+        if (ps[i].orig && ps[i].orig.nombre) { (ps[i].soloSupp ? S.f.quitadosSupp : S.f.quitados).push(ps[i].orig.nombre); }
         ps.splice(i, 1); renderPersonas(); renderDocs(); break;
       case "add-person":
         ps.forEach(function (p) { p.open = false; });
@@ -3301,7 +3301,11 @@
     delete fields.escritura;
     /* la aplicación suplementaria asegura primero a alguien que no es el
        titular del caso: su tabla, su DOB y su sexo no se usan */
-    if (S.line === "supp" && N.tablaAjena(S.f, fields)) { delete fields.personas; delete fields.dob; delete fields.genero; }
+    if (S.line === "supp" && N.tablaAjena(S.f, fields)) {
+      delete fields.personas; delete fields.dob; delete fields.genero;
+      /* ni su nombre reemplaza al titular que ya está: nombre y datos van juntos */
+      if (U.collapse(S.f.nombres + " " + S.f.apellidos)) { delete fields.nombres; delete fields.apellidos; }
+    }
     /* lo que va a las listas o a los selectores se aparta del resto */
     var special = {};
     ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila"].forEach(function (k) {
