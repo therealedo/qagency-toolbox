@@ -1393,7 +1393,7 @@ const hijas = [
   { nombre: "MARIA JOSE MENA OCHOA", dob: "03/04/2015" },
   { nombre: "MARIA FERNANDA MENA OCHOA", dob: "08/09/2019" }
 ];
-const julio = (personas, quitados) => ({ nombres: "JULIO", apellidos: "MENA DUARTE", quitadosSupp: quitados || [],
+const julio = (personas, quitados) => ({ nombres: "JULIO", apellidos: "MENA DUARTE", quitados: quitados || [],
   personas: [{ titular: true, taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "" }].concat(personas || []) });
 const nombres = (f) => f.personas.slice(1).map((p) => [p.nombre, p.dob]);
 const dos = [["MARIA JOSE MENA OCHOA", "03/04/2015"], ["MARIA FERNANDA MENA OCHOA", "08/09/2019"]];
@@ -2705,28 +2705,11 @@ test("mergeHousehold suplementario: el apellido con guion es el mismo, y lo quit
   const f = julio([{ nombre: "SOFIA MENA-OCHOA", taxes: true, cobertura: true, dob: "" }]);
   N.mergeHousehold(f, [hijas[0], { nombre: "SOFIA MENA OCHOA", dob: "06/15/2021" }], 3, false, true);
   assert.deepEqual(nombres(f), [["SOFIA MENA-OCHOA", "06/15/2021"]]);
-  /* quitada del hogar en Obamacare: la app suplementaria no la devuelve */
+  /* quitada del hogar: la app suplementaria no la devuelve */
   const g = julio();
   g.quitados = ["ALBA ROSA MENA OCHOA"];
   N.mergeHousehold(g, [hijas[0], { nombre: "ALBA ROSA MENA OCHOA" }], 3, false, true);
   assert.deepEqual(nombres(g), []);
-});
-
-test("mergeHousehold suplementario: quien solo vino de la tabla queda marcado hasta que un documento de Obamacare lo nombre", () => {
-  const filas = [hijas[0], { nombre: "SOFIA MENA OCHOA", dob: "06/15/2021" }];
-  const f = julio();
-  N.mergeHousehold(f, filas, 3, false, true);
-  assert.equal(f.personas[1].soloSupp, true);
-  N.mergeHousehold(f, [{ nombre: "SOFIA MENA OCHOA" }], 3);
-  assert.equal(f.personas[1].soloSupp, undefined);
-  const g = julio();
-  N.mergeHousehold(g, filas, 3, false, true);
-  N.mergeMembers(g, ["Julio Mena Duarte", "Sofia Mena Ochoa"]);
-  assert.equal(g.personas[1].soloSupp, undefined);
-  /* quien ya estaba en el hogar no es solo de la tabla */
-  const h = julio([{ nombre: "SOFIA MENA OCHOA", taxes: true, cobertura: true, dob: "" }]);
-  N.mergeHousehold(h, filas, 3, false, true);
-  assert.equal(h.personas[1].soloSupp, undefined);
 });
 
 test("mergeHousehold suplementario: la corrección se reconoce con dos aplicaciones que la escriben distinto", () => {
@@ -2743,6 +2726,19 @@ test("mergeHousehold suplementario: la corrección se reconoce con dos aplicacio
   assert.deepEqual(nombres(f), [["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
 });
 
+test("mergeHousehold suplementario: la corrección vale aunque otra aplicación no traiga el segundo nombre", () => {
+  const larga = [hijas[0], { nombre: "ALBA ROSA MENA OCHOGA", dob: "06/15/2021" }];
+  const corta = [hijas[0], { nombre: "ALBA MENA OCHOGA", dob: "06/15/2021" }];
+  const f = julio();
+  N.mergeHousehold(f, larga, 3, false, true);
+  N.mergeHousehold(f, corta, 3, false, true);
+  const alba = f.personas[1];
+  alba.nombre = "ALBA ROSA MENA OCHOA";
+  delete alba.auto;
+  N.mergeHousehold(f, corta, 3, false, true);
+  assert.deepEqual(nombres(f), [["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
+});
+
 test("mergeHousehold suplementario: escribir encima a una hermana no le pasa los datos de la otra", () => {
   const filas = [hijas[0], hijas[1]];
   for (const otra of ["MARIA FERNANDA MENA OCHOA", "MARIA LUZ PRIETO SANZ"]) {
@@ -2753,17 +2749,5 @@ test("mergeHousehold suplementario: escribir encima a una hermana no le pasa los
     delete p.auto; delete p.orig; delete p.filled;
     N.mergeHousehold(f, filas, 3, false, true);
     assert.deepEqual(nombres(f), [[otra, ""], dos[0]], otra);
-  }
-});
-
-test("docConflicts: quien solo vino de la tabla suplementaria no deja pasar la terminación de otro cliente", () => {
-  const f = { nombres: "ANA", apellidos: "TORRES", personas: [{ titular: true },
-    { nombre: "SOFIA TORRES", auto: true, soloSupp: true }, { nombre: "LUIS TORRES", soloSupp: true },
-    { nombre: "PABLO TORRES", auto: true }] };
-  const page = (cuenta) => ({ line: "oc", fields: { soloPila: true, nombreCuenta: cuenta, miembros: "Marco" } });
-  for (const line of ["supp", "oc"]) {
-    assert.equal(N.docConflicts(f, line, page("Sofia")).length, 1, line);
-    /* lo que el agente confirmó, el titular y quien trajo un documento de Obamacare cuentan */
-    for (const cuenta of ["Luis", "Ana", "Pablo"]) { assert.deepEqual(N.docConflicts(f, line, page(cuenta)), [], line + " " + cuenta); }
   }
 });

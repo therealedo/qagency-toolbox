@@ -1338,7 +1338,7 @@
     if (names.length) { f.hogarPdf = true; }
     names.forEach(function (n, idx) {
       var found = findMember(f, n);
-      if (found) { delete found.soloSupp; confirmMember(found, n); return; }
+      if (found) { confirmMember(found, n); return; }
       if (idx === 0 && !val(f.nombres) && !fuera) { return; }
       if (removedByAgent(f, n)) { return; }
       var nombre = upper(n);
@@ -1443,7 +1443,8 @@
     list.forEach(function (x, i) {
       if (quien[i] || x.titular) { return; }
       tomar(i, libres().filter(function (p) {
-        return (p.filas || []).some(function (f) { return sameName(f, x.nombre); }) && corregida(p.nombre, x.nombre);
+        var suyas = p.filas || [];
+        return suyas.some(function (f) { return sameName(f, x.nombre); }) && suyas.some(function (f) { return corregida(p.nombre, f); });
       })[0]);
     });
     list.forEach(function (x, i) {
@@ -1467,24 +1468,20 @@
       var keys = HOGAR_KEYS.filter(function (k) { return val(x[k]) && !(k === "parentesco" && x.titular); });
       var p = filas ? filas[i] : findMember(f, x.nombre, x.titular);
       if (!p) {
-        /* con filas distintas, quitar a una hermana no quita a la otra. Quien
-           solo vino de una tabla suplementaria va en su propia lista: quitarlo
-           no es un cambio de Obamacare ni impide que su documento lo traiga */
-        var quitada = filas ? (f.quitados || []).concat(f.quitadosSupp || []).some(function (q) { return cabe(q, x.nombre); })
-          : removedByAgent(f, x.nombre);
+        /* con filas distintas, quitar a una hermana no quita a la otra */
+        var quitada = filas ? (f.quitados || []).some(function (q) { return cabe(q, x.nombre); }) : removedByAgent(f, x.nombre);
         if (x.titular || !val(x.nombre) || quitada) { return; }
         var nombre = upper(x.nombre), orig = { nombre: nombre, taxes: true, cobertura: true };
         p = { nombre: nombre, parentesco: "", taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "", auto: true, orig: orig };
         keys.forEach(function (k) { p[k] = x[k]; orig[k] = x[k]; });
         FLAG_KEYS.forEach(function (k) { if (typeof x[k] === "boolean") { p[k] = x[k]; orig[k] = x[k]; } });
-        if (filas) { p.soloSupp = true; recordarFila(p, nombre); }
+        if (filas) { recordarFila(p, nombre); }
         f.personas.push(p);
         n++;
         return;
       }
       if (!weak) { confirmMember(p, x.nombre); }
-      /* un documento de Obamacare lo nombra: ya es de ese hogar */
-      if (filas && !x.titular) { recordarFila(p, x.nombre); } else if (!weak) { delete p.soloSupp; }
+      if (filas && !x.titular) { recordarFila(p, x.nombre); }
       p.orig = p.orig || {};
       p.filled = p.filled || {};
       keys.forEach(function (k) {
@@ -2269,10 +2266,7 @@
        miembro */
     if (!other && d.soloPila) {
       var account = val(d.nombreCuenta) || val(d.titularCuenta);
-      /* los asegurados que solo agregó una aplicación suplementaria (y nadie
-         tocó) no dicen de quién es esta página */
-      var hogar = (f.personas || []).filter(function (p) { return !(p.auto && p.soloSupp); });
-      var ours = nameWords([f.nombres].concat(hogar.map(function (p) { return p.nombre; })).join(" "));
+      var ours = nameWords([f.nombres].concat((f.personas || []).map(function (p) { return p.nombre; })).join(" "));
       other = disjoint(ours, nameWords([account].concat(U.parseList(d.miembros)).join(" ")));
       if (other) { d = Object.assign({}, d, { nombres: account }); }
     } else if (!other && !apDoc.length && !nameWords(d.nombres).length && val(d.titularCuenta)) {
