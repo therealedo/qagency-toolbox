@@ -875,12 +875,19 @@ test("App Summary leído con OCR: un email partido justo antes de la @ se une", 
   const withEmail = (e) => X.extract(fixture("OC App Summary OCR").replace("«abcde   Cexample.com", e), "a.pdf", "oc").fields.clienteEmail;
   assert.equal(withEmail("lauraramos7 Ogmail.com"), "lauraramos7@gmail.com");
   assert.equal(withEmail("lauraramos Qyahoo.com"), "lauraramos@yahoo.com");
-  assert.equal(withEmail("laura.ramos @example.com"), "laura.ramos@example.com");
-  assert.equal(withEmail("lauraramos1 86 @example.com"), undefined);
-  assert.equal(withEmail("lauraramos1 a6 Ogmail.com"), undefined);
-  /* sin una letra delante, o con un dominio que no es de correo, no se adivina */
-  assert.equal(withEmail("305 555 0147 Ogmail.com"), undefined);
-  assert.equal(withEmail("lauraramos7 Oexample.com"), undefined);
+  assert.equal(withEmail("laura.ramos @gmail.com"), "laura.ramos@gmail.com");
+  /* solo esa forma: un pedazo en minúsculas delante de la "@" con un correo
+     conocido entero; un rótulo, un apellido o un dominio cortado no */
+  ["lauraramos1 86 @gmail.com", "lauraramos1 a6 Ogmail.com", "laura ramos7 Ogmail.com", "laura ramos @gmail.com",
+    "305 555 0147 Ogmail.com", "lauraramos7 Oexample.com", "laura.ramos @example.com", "laura.ramos @gmail.co m",
+    "lauraramos7 @yahoo.co m", "lauraramos7 @yahoo.com.m", "Primary @gmail.com", "Laura   Ramos @gmail.com"]
+    .forEach((t) => assert.equal(withEmail(t), undefined, t));
+  /* si antes del corte quedó una parte del email en otra celda, no se llena
+     con la cola, y el email completo de más abajo sigue ganando */
+  ["lau   raramos7 Ogmail.com", "lau\traramos7 Ogmail.com", "laura.   ramos7 @gmail.com"].forEach((t) => {
+    assert.equal(withEmail(t), undefined, t);
+    assert.equal(withEmail(t + "\nEmail: lauraramos7@gmail.com"), "lauraramos7@gmail.com", t);
+  });
 });
 
 test("App Summary: el número gratuito del Mercado no es el teléfono del cliente", () => {

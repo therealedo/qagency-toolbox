@@ -1474,27 +1474,32 @@
   var WEBMAIL = "(?:gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|ymail)\\.com";
   var OCR_AT = new RegExp("(^|[\\s:<(])([a-z0-9][a-z0-9._%+-]*)[OQ©®](" + WEBMAIL + ")(?=$|[\\s>),;])");
   /* El OCR también puede meter un espacio dentro del email
-     ("ana.ruiz1 86Ogmail.com" o "ana.ruiz7 Ogmail.com"): si desde el principio
-     de la celda cada pedazo tiene una letra y en cada corte hay un número a
-     los dos lados, o lo que sigue empieza en la "@" (que no puede ir sola), es
-     un solo email. Una frase ("at help@…"), un teléfono o un "Apt3" delante no
-     se unen. */
+     ("ana.ruiz1 86Ogmail.com"): si desde el principio de la celda cada pedazo
+     tiene una letra y en cada corte hay un número a los dos lados, es un solo
+     email. Una frase ("at help@…"), un teléfono o un "Apt3" delante no se
+     unen. */
   var AT_PART = new RegExp("@|[OQ©®]" + WEBMAIL);
-  var BARE_AT = new RegExp("^(?:@|[OQ©®]" + WEBMAIL + ")");
   var LOCAL_PART = /^[A-Za-z0-9._%+-]*[A-Za-z][A-Za-z0-9._%+-]*$/;
-  function joinEmail(cell) {
+  /* El espacio puede caer justo antes de la "@" ("ana.ruiz7 Ogmail.com"). Solo
+     se une si el valor empieza así: un pedazo en minúsculas y la "@" con un
+     correo conocido entero. Un rótulo o un apellido en mayúscula, un dominio
+     cortado ("@gmail.co m") o la cola de un email partido en otra celda dejan
+     el campo vacío. */
+  var LOWER_PART = /^[a-z0-9._%+-]*[a-z][a-z0-9._%+-]*$/;
+  var AT_WEBMAIL = new RegExp("^[@OQ©®]" + WEBMAIL + "(?=$|[>),;])");
+  function joinEmail(cell, first) {
     var p = cell.split(" "), k = 0;
     while (k < p.length && !AT_PART.test(p[k])) { k++; }
     if (!k || k === p.length) { return cell; }
-    for (var i = 0; i < k; i++) {
-      var digits = /\d$/.test(p[i]) && /^\d/.test(p[i + 1]);
-      if (!LOCAL_PART.test(p[i]) || !(digits || BARE_AT.test(p[i + 1]))) { return cell; }
+    var atSplit = first && k === 1 && LOWER_PART.test(p[0]) && AT_WEBMAIL.test(p[1]);
+    for (var i = 0; i < k && !atSplit; i++) {
+      if (!LOCAL_PART.test(p[i]) || !(/\d$/.test(p[i]) && /^\d/.test(p[i + 1]))) { return cell; }
     }
     return [p.slice(0, k + 1).join("")].concat(p.slice(k + 1)).join(" ");
   }
   function vEmail(t) {
     /* las celdas (separadas por dos o más espacios) quedan en los impares */
-    var s = String(t || "").split(/(\s{2,}|\t)/).map(function (c, i) { return i % 2 ? c : joinEmail(c); }).join("");
+    var s = String(t || "").split(/(\s{2,}|\t)/).map(function (c, i) { return i % 2 ? c : joinEmail(c, !i); }).join("");
     var m = s.match(/(^|[\s:<(])([A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?=$|[\s>),;])/);
     if (m) { return m[2].toLowerCase(); }
     m = s.match(OCR_AT);
