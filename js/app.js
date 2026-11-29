@@ -1357,7 +1357,7 @@
     }
     toast("No se pudo guardar en la carpeta del Network. Revisa el permiso o elige la carpeta otra vez en Ajustes.");
   }
-  function savableFiles(k) { return S.files.filter(function (f) { return f.file && f.res && f.res.net === k; }); }
+  function savableFiles(k) { return N.savableFiles(S.files, k); }
   function savableKeys() {
     if (!canSave) { return []; }
     return N.networkOf(data()).map(function (n) { return n.k; }).filter(function (k) { return savableFiles(k).length; });
@@ -1385,11 +1385,14 @@
       });
     });
     if (!jobs.length) { return; }
+    /* el caso que se está guardando: si empieza otra nota antes de terminar,
+       las casillas son las de este, no las de la nueva */
+    var caso = S.f, linea = S.line;
     /* cada archivo va a la carpeta de su clase (o de la línea, o la general).
        Primero se piden todos los permisos y después se escribe: así el aviso
        de permiso llega mientras dura el clic, y si una carpeta necesita otro
        clic no queda nada guardado a medias. */
-    function dirOf(job) { return N.netDirFor(netDirs, S.line, job.k).dir; }
+    function dirOf(job) { return N.netDirFor(netDirs, linea, job.k).dir; }
     (jobs.some(function (job) { return !dirOf(job); }) ? pickNetDir("general") : Promise.resolve()).then(function () {
       var dirs = [];
       jobs.forEach(function (job) { var d = dirOf(job); if (dirs.indexOf(d) < 0) { dirs.push(d); } });
@@ -1398,14 +1401,16 @@
       return jobs.reduce(function (p, job) {
         return p.then(function (saved) {
           return writeOne(dirOf(job), job)
-            .then(function (ok) { if (ok) { S.f.net[job.k] = true; saved.push(job.name); } return saved; });
+            .then(function (ok) { if (ok) { caso.net[job.k] = true; saved.push(job.name); } return saved; });
         });
       }, Promise.resolve([]));
     }).then(function (saved) {
       if (!saved || !saved.length) { return; }
-      S.dirty = true;
-      renderNetwork(); refresh();
-      if (btn && btn.isConnected) { flashButton(btn); }
+      if (S.f === caso) {
+        S.dirty = true;
+        renderNetwork(); refresh();
+        if (btn && btn.isConnected) { flashButton(btn); }
+      }
       toast(saved.length === 1 ? "Guardado en el Network: " + saved[0] : "Se guardaron " + saved.length + " archivos en el Network.");
     }).catch(function (e) { saveProblem(e, "Guardar"); });
   }
@@ -2010,7 +2015,7 @@
     d.sheetAgente = signer ? signer.name : "";
     d.sheetColaborador = p.collab ? p.collab.name : "";
     d.npnSeleccionado = p.agent ? npnLabel(p.agent.npn, agentIniOf(p.agent)) : "";
-    var prev = docAgent();
+    var prev = N.docAgent(S.files);
     if (prev) {
       var m = settings.team.filter(function (t) { return (prev.npn && t.npn === prev.npn) || (prev.name && sameName(t.name, prev.name)); })[0];
       d.npnAnterior = npnLabel(prev.npn || (m && m.npn), m ? agentIniOf(m) : U.initials(prev.name));
@@ -2019,15 +2024,6 @@
   }
 
   function npnLabel(npn, ini) { return [U.collapse(npn), ini ? "(" + ini + ")" : ""].filter(Boolean).join(" "); }
-
-  /* el agente que trae el último documento leído (el App Summary del proceso anterior) */
-  function docAgent() {
-    for (var i = S.files.length - 1; i >= 0; i--) {
-      var r = S.files[i].res, f = r && r.fields;
-      if (f && (f.npn || f.agente)) { return { name: f.agente || "", npn: f.npn || "" }; }
-    }
-    return null;
-  }
 
   /* el cuadro crece con el texto, para leerlo entero sin barra de scroll */
   function fitHeight(box) {
@@ -3169,7 +3165,10 @@
   /* Usa un documento leído: si no coincide con el caso (otro cliente, otra
      compañía u otro número) se aparta con un aviso y no se usa, salvo que el
      agente pida usarlo igual. */
+  /* los apartados que no se revisan mientras se vuelve a leer otro documento */
+  var quietos = [];
   function useFile(entry) {
+    if (quietos.indexOf(entry) >= 0) { return; }
     delete entry.held; delete entry.pushes;
     entry.applied = 0;
     if (!entry.res) { return; }
@@ -3449,7 +3448,7 @@
     if (f.status === "scanned") { return "PDF escaneado: este navegador no tiene OCR, llena los datos a mano"; }
     /* lo leído con OCR puede traer errores: se pide revisarlo */
     var tail = !f.ocr ? "" : f.ocrTotal > f.ocrPages ? " · OCR de las primeras " + f.ocrPages + " de " + f.ocrTotal + " páginas, revísalo" : " · leído con OCR, revísalo";
-    if (f.held) { return "No coincide con el caso: " + f.held.join("; ") + ". No se usó."; }
+    if (f.held) { return "No coincide con el caso: " + f.held.join("; ") + ". No se usó ni se guarda."; }
     if (!f.applied) { return (f.res && f.res.type === "unknown" ? "No se reconoció el documento" : "Sin datos nuevos") + tail; }
     return f.applied + (f.applied === 1 ? " dato" : " datos") + tail;
   }
@@ -3481,6 +3480,8 @@
   }
 
   function finishFile(entry, text, status, words) {
+    /* se quitó, o se empezó otra nota, mientras se leía: no llena nada */
+    if (S.files.indexOf(entry) < 0) { return; }
     entry.text = text || "";
     var readable = entry.text.replace(/\s/g, "").length >= 40;
     if (words) { entry.words = words; }
@@ -3566,15 +3567,19 @@
   function handleFiles(list, handles) {
     var all = Array.prototype.slice.call(list || []);
     if (!all.length) { return; }
-    /* el reporte del día va a su franja; lo demás es del caso */
-    takeReport(all, handles).then(function (files) { if (files.length) { readCaseFiles(files); } });
+    /* el reporte del día va a su franja; lo demás es del caso en el que se
+       soltó (Nueva nota empieza otra lista) */
+    var nota = S.files;
+    takeReport(all, handles).then(function (files) { if (files.length && S.files === nota) { readCaseFiles(files); } });
   }
   function readCaseFiles(files) {
     if (currentView !== "nota") { setView("nota"); }
     if (starting) { showStart(false); }
-    var before = S.files.length;
-    files.reduce(function (p, f) { return p.then(function () { return readFile(f); }); }, Promise.resolve())
+    var nota = S.files, before = nota.length;
+    /* con una nota nueva, lo que faltaba por leer de la anterior se deja */
+    files.reduce(function (p, f) { return p.then(function () { return S.files === nota ? readFile(f) : null; }); }, Promise.resolve())
       .then(function () {
+        if (S.files !== nota) { return; }
         var added = S.files.slice(before);
         var total = added.reduce(function (s, f) { return s + (f.applied || 0); }, 0);
         var viaOcr = added.some(function (f) { return f.ocr && f.applied; });
@@ -4583,6 +4588,7 @@
     /* nueva nota */
     $("btnNew").addEventListener("click", function () {
       if (hasClientData() && S.dirty && !window.confirm("La nota actual no se ha copiado. ¿Empezar una nueva?")) { return; }
+      var leyendo = S.files.some(function (f) { return f.status === "reading"; });
       S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.horaFrom = ""; S.chosen = {}; S.outcomeBase = null; S.lineBase = "";
       $("taskId").dataset.line = "";
       S.edited = freshEdited(); S.dirty = false;
@@ -4592,6 +4598,7 @@
       autoOpenNext = true;
       renderFiles(); renderPicker(); syncInputs(); refresh();
       showStart(true);
+      if (leyendo) { toast("Se canceló la lectura en curso: esos documentos no entran en la nota nueva."); }
     });
 
     /* pantalla de inicio: la línea elegida o los documentos abren la nota */
@@ -4670,11 +4677,15 @@
       if (text.replace(/\s/g, "").length < 40) { toast("Pega primero el texto del documento."); return; }
       if (starting) { showStart(false); }
       var entry = { name: pasteSource ? pasteSource.name : "Texto pegado", status: "reading", applied: 0 };
-      /* el texto pegado reemplaza al archivo: primero se deshace lo que llenó */
+      /* el texto pegado reemplaza al archivo: primero se deshace lo que llenó.
+         Volver a leer no libera a un apartado (sin el documento, el de otro
+         cliente pasaría a ser el del caso): para eso están «Usar igual» y ✕ */
+      quietos = pasteSource ? S.files.filter(function (f) { return f !== pasteSource && f.held; }) : [];
       if (pasteSource) { removeFile(pasteSource); }
       stampHora();
       S.files.push(entry);
       finishFile(entry, text);
+      quietos = [];
       $("dlgPaste").close();
       S.dirty = true;
       autoOpenNext = "docs";

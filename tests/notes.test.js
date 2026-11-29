@@ -2751,3 +2751,33 @@ test("mergeHousehold suplementario: escribir encima a una hermana no le pasa los
     assert.deepEqual(nombres(f), [[otra, ""], dos[0]], otra);
   }
 });
+
+test("savableFiles: un documento apartado no se guarda con el nombre de este caso", () => {
+  const mio = { name: "a.pdf", file: {}, res: { net: "plans" } };
+  const ajeno = { name: "b.pdf", file: {}, res: { net: "plans" }, held: ["otro cliente"] };
+  const pegado = { name: "Texto pegado", res: { net: "plans" } };
+  const leyendo = { name: "c.pdf", file: {} };
+  const otraClase = { name: "d.pdf", file: {}, res: { net: "eligibility" } };
+  assert.deepEqual(N.savableFiles([mio, ajeno, pegado, leyendo, otraClase], "plans"), [mio]);
+  assert.deepEqual(N.savableFiles([ajeno], "plans"), []);
+  /* «Usar igual» le quita el aviso: vuelve a poderse guardar */
+  delete ajeno.held;
+  assert.deepEqual(N.savableFiles([mio, ajeno], "plans"), [mio, ajeno]);
+});
+
+test("docAgent: el agente sale del último documento usado, no de uno apartado", () => {
+  const mio = { res: { fields: { agente: "ANA LIMA", npn: "11111111" } } };
+  const ajeno = { res: { fields: { agente: "OTRO AGENTE", npn: "22222222" } }, held: ["otro cliente"] };
+  assert.deepEqual(N.docAgent([mio, ajeno]), { name: "ANA LIMA", npn: "11111111" });
+  assert.equal(N.docAgent([ajeno]), null);
+  assert.equal(N.docAgent([{ name: "leyendo.pdf" }]), null);
+  assert.deepEqual(N.docAgent([mio, { res: { fields: { npn: "33333333" } } }]), { name: "", npn: "33333333" });
+});
+
+test("docAgent: un documento del mismo cliente apartado por otro número sigue dando el agente anterior", () => {
+  /* el App Summary del año pasado, en una renovación: otro número de aplicación */
+  const anterior = { res: { fields: { agente: "ANA LIMA", npn: "11111111" } }, held: ["otro número de aplicación (4400000001, el caso tiene 4412345678)"] };
+  assert.deepEqual(N.docAgent([anterior]), { name: "ANA LIMA", npn: "11111111" });
+  anterior.held.unshift("otro cliente (ANA RUIZ, el caso es de BEATRIZ DIAZ)");
+  assert.equal(N.docAgent([anterior]), null);
+});
