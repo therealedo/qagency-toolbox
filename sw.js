@@ -6,7 +6,7 @@
    datos de los clientes nunca salen de la página. */
 "use strict";
 
-const VERSION = "1.33.8";
+const VERSION = "1.33.9";
 const CACHE = "qa-toolbox-" + VERSION;
 const SHELL = [
   "./",

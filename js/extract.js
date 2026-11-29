@@ -1480,18 +1480,26 @@
      unen. */
   var AT_PART = new RegExp("@|[OQ©®]" + WEBMAIL);
   var LOCAL_PART = /^[A-Za-z0-9._%+-]*[A-Za-z][A-Za-z0-9._%+-]*$/;
-  function joinEmail(cell) {
+  /* El espacio puede caer justo antes de la "@" ("ana.ruiz7 Ogmail.com"). Solo
+     se une si el valor empieza así: un pedazo en minúsculas y la "@" con un
+     correo conocido entero. Un rótulo o un apellido en mayúscula, un dominio
+     cortado ("@gmail.co m") o la cola de un email partido en otra celda dejan
+     el campo vacío. */
+  var LOWER_PART = /^[a-z0-9._%+-]*[a-z][a-z0-9._%+-]*$/;
+  var AT_WEBMAIL = new RegExp("^[@OQ©®]" + WEBMAIL + "(?=$|[>),;])");
+  function joinEmail(cell, first) {
     var p = cell.split(" "), k = 0;
     while (k < p.length && !AT_PART.test(p[k])) { k++; }
     if (!k || k === p.length) { return cell; }
-    for (var i = 0; i < k; i++) {
+    var atSplit = first && k === 1 && LOWER_PART.test(p[0]) && AT_WEBMAIL.test(p[1]);
+    for (var i = 0; i < k && !atSplit; i++) {
       if (!LOCAL_PART.test(p[i]) || !(/\d$/.test(p[i]) && /^\d/.test(p[i + 1]))) { return cell; }
     }
     return [p.slice(0, k + 1).join("")].concat(p.slice(k + 1)).join(" ");
   }
   function vEmail(t) {
     /* las celdas (separadas por dos o más espacios) quedan en los impares */
-    var s = String(t || "").split(/(\s{2,}|\t)/).map(function (c, i) { return i % 2 ? c : joinEmail(c); }).join("");
+    var s = String(t || "").split(/(\s{2,}|\t)/).map(function (c, i) { return i % 2 ? c : joinEmail(c, !i); }).join("");
     var m = s.match(/(^|[\s:<(])([A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?=$|[\s>),;])/);
     if (m) { return m[2].toLowerCase(); }
     m = s.match(OCR_AT);

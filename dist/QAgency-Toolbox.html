@@ -1892,7 +1892,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 (function (root) {
   "use strict";
 
-  var VERSION = "1.33.8";
+  var VERSION = "1.33.9";
   /* De aquí la herramienta instalada lee el número de la última versión (y
      nada más). La política de seguridad de index.html solo permite esta
      dirección, y el actualizador de Windows usa el mismo repositorio. */
@@ -3502,7 +3502,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
             quien = ps[igual[vistos[k]++]] || null;
           }
           return { name: personZoho(d, quien ? quien.name : nombreMiembro(d, m), quien), delta: "", compania: g.compania,
-                   quien: quien, first: quien ? quien.first : first(m), propio: true, porOrden: !!igual };
+                   quien: quien, first: quien ? quien.first : first(m), full: quien ? quien.name : m, propio: true, porOrden: !!igual };
         });
       }));
     }
@@ -3522,7 +3522,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     }
     if (hijos && conCobertura(d).length) {
       return conCobertura(d).map(function (p) {
-        return { name: personZoho(d, p.name, p), delta: "", quien: p, first: p.first, propio: true };
+        return { name: personZoho(d, p.name, p), delta: "", quien: p, first: p.first, full: p.name, propio: true };
       });
     }
     if ((pideCobertura(d) && t && !t.cobertura) || fueraDelPlan(d)) {
@@ -3552,7 +3552,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       var q = r.quien, suyo = q && !q.titular ? codigoDe(q) : "";
       var code = suyo || (r.propio && d.codigoTipo !== "New" && d.codigoTipo !== "Sin Code" ? "QXXXX" : reportCode(d));
       return { code: code, name: r.name, delta: r.delta, compania: r.compania,
-               idx: q ? q.idx : -1, first: r.first, propio: !!r.propio, porOrden: !!r.porOrden };
+               idx: q ? q.idx : -1, first: r.first, full: r.full, propio: !!r.propio, porOrden: !!r.porOrden };
     });
   }
 
@@ -3710,6 +3710,19 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     if (list.length) { raw("Cambios:"); list.forEach(function (x) { raw(x); }); }
   }
 
+  /* Con los hijos solos la misma nota se pega en la cuenta de cada hijo:
+     dice de quién es la cuenta y quiénes tienen la cobertura, con el nombre
+     completo y el código Q de cada uno. Devuelve false en los demás casos. */
+  function notaHijos(d, raw) {
+    var hijos = reportLines(d).filter(function (r) { return r.propio; });
+    if (!hijos.length) { return false; }
+    var titular = U.titleCase(val(d.nombres) + " " + val(d.apellidos));
+    if (titular) { raw("Titular de la cuenta: " + titular + " (sin cobertura)."); }
+    raw((esCancelacion(d) ? "Miembros en la cancelación: " : "Miembros con cobertura: ") + hijos.length + " (" +
+        hijos.map(function (r) { return U.titleCase(r.full) + " " + r.code; }).join(", ") + ").");
+    return true;
+  }
+
   function bodyOC(d, add, raw) {
     var O = outcomeOf(d);
     var tax = enTaxes(d), cov = conCobertura(d), inc = ingresoHogar(d);
@@ -3717,7 +3730,9 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     if (O.id === "cancelada") {
       add("Motivo", d.motivoCancel === "Otro" ? val(d.motivoOtro) || "Otro" : d.motivoCancel);
       /* si el titular no está en ningún plan, se nombra aunque sea uno solo */
-      if (cov.length > 1 || (cov.length && fueraDelPlan(d))) { raw("Miembros en la cancelación: " + cov.length + names(cov) + "."); }
+      if (!notaHijos(d, raw) && (cov.length > 1 || (cov.length && fueraDelPlan(d)))) {
+        raw("Miembros en la cancelación: " + cov.length + names(cov) + ".");
+      }
       if (npnText(d)) { add("NPN", npnText(d)); }
       return;
     }
@@ -3756,6 +3771,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       if (cov.length) { s += cov.length + " pidiendo cobertura" + names(cov) + "."; }
       raw(s.trim());
     }
+    notaHijos(d, raw);
     cambiosBlock(d, raw);
     var idLine = [val(d.appId) ? "ID#: " + val(d.appId) : "", val(d.estado) ? "Status: " + val(d.estado) : ""].filter(Boolean).join("   ");
     raw(idLine);
@@ -4701,11 +4717,16 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       return { k: n.k, label: n.label, name: U.stripAccents(name).replace(/[\\/:*?"<>|]/g, "") };
     });
   }
-  /* "_Lucia_Tomas": los nombres de pila de los miembros de los grupos, en el
+  /* "_Lucia_Tomas": los nombres de pila de los hijos solos o, en la app
+     enviada con varios grupos, de los miembros de los grupos, en el
      orden de la página, menos el de quien da el nombre a los archivos. Cada
      miembro está en un solo grupo: dos hermanos que se llaman igual van los
      dos ("_Maria_Maria"). */
   function planFileNames(d) {
+    /* con los hijos solos la página es de quienes tienen la cobertura: van
+       sus nombres de pila, con un plan o varios, también al cancelar */
+    var hijos = reportLines(d).filter(function (r) { return r.propio; });
+    if (hijos.length) { return hijos.map(function (r) { return "_" + U.stripAccents(r.first); }).join(""); }
     var gs = gruposOf(d);
     if (!gs.length) { return ""; }
     var sp = spouseInstead(d);
@@ -7869,18 +7890,26 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
      unen. */
   var AT_PART = new RegExp("@|[OQ©®]" + WEBMAIL);
   var LOCAL_PART = /^[A-Za-z0-9._%+-]*[A-Za-z][A-Za-z0-9._%+-]*$/;
-  function joinEmail(cell) {
+  /* El espacio puede caer justo antes de la "@" ("ana.ruiz7 Ogmail.com"). Solo
+     se une si el valor empieza así: un pedazo en minúsculas y la "@" con un
+     correo conocido entero. Un rótulo o un apellido en mayúscula, un dominio
+     cortado ("@gmail.co m") o la cola de un email partido en otra celda dejan
+     el campo vacío. */
+  var LOWER_PART = /^[a-z0-9._%+-]*[a-z][a-z0-9._%+-]*$/;
+  var AT_WEBMAIL = new RegExp("^[@OQ©®]" + WEBMAIL + "(?=$|[>),;])");
+  function joinEmail(cell, first) {
     var p = cell.split(" "), k = 0;
     while (k < p.length && !AT_PART.test(p[k])) { k++; }
     if (!k || k === p.length) { return cell; }
-    for (var i = 0; i < k; i++) {
+    var atSplit = first && k === 1 && LOWER_PART.test(p[0]) && AT_WEBMAIL.test(p[1]);
+    for (var i = 0; i < k && !atSplit; i++) {
       if (!LOCAL_PART.test(p[i]) || !(/\d$/.test(p[i]) && /^\d/.test(p[i + 1]))) { return cell; }
     }
     return [p.slice(0, k + 1).join("")].concat(p.slice(k + 1)).join(" ");
   }
   function vEmail(t) {
     /* las celdas (separadas por dos o más espacios) quedan en los impares */
-    var s = String(t || "").split(/(\s{2,}|\t)/).map(function (c, i) { return i % 2 ? c : joinEmail(c); }).join("");
+    var s = String(t || "").split(/(\s{2,}|\t)/).map(function (c, i) { return i % 2 ? c : joinEmail(c, !i); }).join("");
     var m = s.match(/(^|[\s:<(])([A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?=$|[\s>),;])/);
     if (m) { return m[2].toLowerCase(); }
     m = s.match(OCR_AT);

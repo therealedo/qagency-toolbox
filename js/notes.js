@@ -707,7 +707,7 @@
             quien = ps[igual[vistos[k]++]] || null;
           }
           return { name: personZoho(d, quien ? quien.name : nombreMiembro(d, m), quien), delta: "", compania: g.compania,
-                   quien: quien, first: quien ? quien.first : first(m), propio: true, porOrden: !!igual };
+                   quien: quien, first: quien ? quien.first : first(m), full: quien ? quien.name : m, propio: true, porOrden: !!igual };
         });
       }));
     }
@@ -727,7 +727,7 @@
     }
     if (hijos && conCobertura(d).length) {
       return conCobertura(d).map(function (p) {
-        return { name: personZoho(d, p.name, p), delta: "", quien: p, first: p.first, propio: true };
+        return { name: personZoho(d, p.name, p), delta: "", quien: p, first: p.first, full: p.name, propio: true };
       });
     }
     if ((pideCobertura(d) && t && !t.cobertura) || fueraDelPlan(d)) {
@@ -757,7 +757,7 @@
       var q = r.quien, suyo = q && !q.titular ? codigoDe(q) : "";
       var code = suyo || (r.propio && d.codigoTipo !== "New" && d.codigoTipo !== "Sin Code" ? "QXXXX" : reportCode(d));
       return { code: code, name: r.name, delta: r.delta, compania: r.compania,
-               idx: q ? q.idx : -1, first: r.first, propio: !!r.propio, porOrden: !!r.porOrden };
+               idx: q ? q.idx : -1, first: r.first, full: r.full, propio: !!r.propio, porOrden: !!r.porOrden };
     });
   }
 
@@ -915,6 +915,19 @@
     if (list.length) { raw("Cambios:"); list.forEach(function (x) { raw(x); }); }
   }
 
+  /* Con los hijos solos la misma nota se pega en la cuenta de cada hijo:
+     dice de quién es la cuenta y quiénes tienen la cobertura, con el nombre
+     completo y el código Q de cada uno. Devuelve false en los demás casos. */
+  function notaHijos(d, raw) {
+    var hijos = reportLines(d).filter(function (r) { return r.propio; });
+    if (!hijos.length) { return false; }
+    var titular = U.titleCase(val(d.nombres) + " " + val(d.apellidos));
+    if (titular) { raw("Titular de la cuenta: " + titular + " (sin cobertura)."); }
+    raw((esCancelacion(d) ? "Miembros en la cancelación: " : "Miembros con cobertura: ") + hijos.length + " (" +
+        hijos.map(function (r) { return U.titleCase(r.full) + " " + r.code; }).join(", ") + ").");
+    return true;
+  }
+
   function bodyOC(d, add, raw) {
     var O = outcomeOf(d);
     var tax = enTaxes(d), cov = conCobertura(d), inc = ingresoHogar(d);
@@ -922,7 +935,9 @@
     if (O.id === "cancelada") {
       add("Motivo", d.motivoCancel === "Otro" ? val(d.motivoOtro) || "Otro" : d.motivoCancel);
       /* si el titular no está en ningún plan, se nombra aunque sea uno solo */
-      if (cov.length > 1 || (cov.length && fueraDelPlan(d))) { raw("Miembros en la cancelación: " + cov.length + names(cov) + "."); }
+      if (!notaHijos(d, raw) && (cov.length > 1 || (cov.length && fueraDelPlan(d)))) {
+        raw("Miembros en la cancelación: " + cov.length + names(cov) + ".");
+      }
       if (npnText(d)) { add("NPN", npnText(d)); }
       return;
     }
@@ -961,6 +976,7 @@
       if (cov.length) { s += cov.length + " pidiendo cobertura" + names(cov) + "."; }
       raw(s.trim());
     }
+    notaHijos(d, raw);
     cambiosBlock(d, raw);
     var idLine = [val(d.appId) ? "ID#: " + val(d.appId) : "", val(d.estado) ? "Status: " + val(d.estado) : ""].filter(Boolean).join("   ");
     raw(idLine);
@@ -1906,11 +1922,16 @@
       return { k: n.k, label: n.label, name: U.stripAccents(name).replace(/[\\/:*?"<>|]/g, "") };
     });
   }
-  /* "_Lucia_Tomas": los nombres de pila de los miembros de los grupos, en el
+  /* "_Lucia_Tomas": los nombres de pila de los hijos solos o, en la app
+     enviada con varios grupos, de los miembros de los grupos, en el
      orden de la página, menos el de quien da el nombre a los archivos. Cada
      miembro está en un solo grupo: dos hermanos que se llaman igual van los
      dos ("_Maria_Maria"). */
   function planFileNames(d) {
+    /* con los hijos solos la página es de quienes tienen la cobertura: van
+       sus nombres de pila, con un plan o varios, también al cancelar */
+    var hijos = reportLines(d).filter(function (r) { return r.propio; });
+    if (hijos.length) { return hijos.map(function (r) { return "_" + U.stripAccents(r.first); }).join(""); }
     var gs = gruposOf(d);
     if (!gs.length) { return ""; }
     var sp = spouseInstead(d);
