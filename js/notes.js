@@ -1522,6 +1522,24 @@
     (files || []).forEach(function (x) { if (x.res && x.res.net === from) { x.res.net = to; } });
   }
 
+  /* Un documento apartado (de otro cliente, otra compañía u otro número) no
+     se guarda en el Network con el nombre de este caso. «Usar igual» le quita
+     el aviso. */
+  function savableFiles(files, k) {
+    return (files || []).filter(function (f) { return !f.held && !!f.file && !!f.res && f.res.net === k; });
+  }
+  /* El agente que trae el último documento del cliente (el App Summary del
+     proceso anterior). El de otro cliente no cuenta; uno apartado solo por
+     otro número o compañía sí: es el del año pasado. */
+  function docAgent(files) {
+    for (var i = (files || []).length - 1; i >= 0; i--) {
+      var ajeno = (files[i].held || []).some(function (why) { return /^otro cliente/.test(why); });
+      var r = !ajeno && files[i].res, f = r && r.fields;
+      if (f && (f.npn || f.agente)) { return { name: f.agente || "", npn: f.npn || "" }; }
+    }
+    return null;
+  }
+
   function networkDocs(d) {
     var O = outcomeOf(d);
     if (!has(O, "network") || !d.net) { return []; }
@@ -2369,7 +2387,7 @@
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
     personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, docKey: docKey,
-    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, samePerson: samePerson, moveDocKey: moveDocKey,
+    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
     sobMatches: sobMatches, sobPick: sobPick, sobIdsIn: sobIdsIn,
