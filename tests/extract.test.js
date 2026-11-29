@@ -1127,3 +1127,28 @@ test("Suplementario: la aseguradora solo reemplaza a la compañía cuando esa es
   assert.equal(card("Aetna Dental Administrators\nUnderwritten by Integon National Insurance Company"), carrierOf("supp", "Allstate"));
   assert.equal(card("UnitedHealthcare Dental\nUnderwritten by Golden Rule Insurance Company"), carrierOf("supp", "UHC"));
 });
+
+test("Supp Allstate: el sexo escrito de otra forma no entra en el nombre", () => {
+  for (const [written, sex] of [["f", "a"], ["Female", "a"], ["FEMALE", "a"], ["m", "o"], ["Male", "o"]]) {
+    assert.deepEqual(insured("Mena Ochoa, Alba Rosa    " + written + "    06/15/2021"),
+      [{ nombre: "ALBA ROSA MENA OCHOA", dob: "06/15/2021", sexo: sex }], written);
+  }
+});
+
+test("Supp Allstate: solo un parentesco escrito es un parentesco", () => {
+  const row = "Mena Ochoa, Alba Rosa    F    06/15/2021";
+  const kin = (after, below) => insured(row + (after ? "    " + after : ""), below)[0].parentesco || "";
+  for (const word of ["Pending", "None", "Applied For", "Newborn", "SSN Pending"]) {
+    assert.equal(kin(word), "", word);
+    assert.equal(kin("", word + " list relationship below"), "", word);
+  }
+  for (const [word, exp] of [["Hija", "Hijo/a"], ["Hijo", "Hijo/a"], ["Esposa", "Cónyuge"], ["Daughter", "Hijo/a"],
+    ["Step Son", "Hijo/a"], ["Niece", "Otro"], ["Grandson", "Otro"], ["Nieta", "Otro"]]) {
+    assert.equal(kin("", word + " list relationship below"), exp, word);
+  }
+});
+
+test("Supp Allstate: el titular de la tabla es quien está escrito en su fila", () => {
+  const doc = fixture("Supp App Allstate Accident Dependent").replace("Mena Duarte, Julio        M", "Mena Duarte, Julio A.     M");
+  assert.equal(X.extract(doc, "x.pdf", "supp").fields.personas[0].nombre, "JULIO A MENA DUARTE");
+});

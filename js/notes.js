@@ -1375,8 +1375,9 @@
   /* La misma persona escrita de dos formas: el mismo primer nombre y cada
      palabra del nombre corto (o su inicial) está en el largo. "Maria Jose" y
      "Maria Fernanda" no caben una en otra. */
+  function partes(s) { return words(String(s).replace(/\./g, "").replace(/-/g, " ").replace(/’/g, "'")); }
   function cabe(a, b) {
-    var x = words(String(a).replace(/\./g, "")), y = words(String(b).replace(/\./g, ""));
+    var x = partes(a), y = partes(b);
     var corto = x.length <= y.length ? x : y, largo = (corto === x ? y : x).slice();
     if (!corto.length || x[0] !== y[0] || (corto.length > 1 && suffixOf(x) !== suffixOf(y))) { return false; }
     return corto.every(function (w) {
@@ -1389,15 +1390,34 @@
       return true;
     });
   }
+  /* La tabla de asegurados de una aplicación suplementaria solo sirve si su
+     titular es el del caso: cuando asegura primero a otra persona (la hija, o
+     el cónyuge que aplica), su DOB, su sexo y su tabla no son del titular. */
+  function tablaAjena(f, d) {
+    var list = (d && d.personas) || [];
+    if (!list.length) { return false; }
+    var t = list.filter(function (p) { return p.titular; })[0];
+    var caso = U.collapse(val((f || {}).nombres || d.nombres) + " " + val((f || {}).apellidos || d.apellidos));
+    var fila = t ? t.nombre : U.collapse(val(d.nombres) + " " + val(d.apellidos));
+    return !!caso && !cabe(caso, fila);
+  }
   /* Quién de la lista ya está, cuando cada fila es otra persona: cada una del
      hogar recibe una sola fila, primero la de su nombre completo, y una fila
-     que no es la del titular nunca es él (el hijo que se llama como el padre). */
+     que no es la del titular nunca es él (el hijo que se llama como el padre).
+     Quien tiene `fila` (la que lo trajo) sigue siendo esa fila aunque el
+     agente le corrija el apellido, no si escribió encima a otra persona. */
   function porFila(f, list) {
     var tomadas = [], quien = [];
     function libres() { return f.personas.filter(function (p) { return !p.titular && tomadas.indexOf(p) < 0; }); }
     function tomar(i, p) { if (p) { quien[i] = p; tomadas.push(p); } }
     list.forEach(function (x, i) {
       tomar(i, x.titular ? findMember(f, x.nombre, true) : libres().filter(function (p) { return sameName(p.nombre, x.nombre); })[0]);
+    });
+    list.forEach(function (x, i) {
+      if (quien[i] || x.titular) { return; }
+      tomar(i, libres().filter(function (p) {
+        return p.fila && sameName(p.fila, x.nombre) && partes(p.nombre)[0] === partes(x.nombre)[0];
+      })[0]);
     });
     list.forEach(function (x, i) {
       if (quien[i] || x.titular) { return; }
@@ -1416,18 +1436,21 @@
       var keys = HOGAR_KEYS.filter(function (k) { return val(x[k]) && !(k === "parentesco" && x.titular); });
       var p = filas ? filas[i] : findMember(f, x.nombre, x.titular);
       if (!p) {
-        /* con filas distintas, quitar a una hermana no quita a la otra */
-        var quitada = filas ? (f.quitados || []).some(function (q) { return cabe(q, x.nombre); }) : removedByAgent(f, x.nombre);
+        /* con filas distintas, quitar a una hermana no quita a la otra; lo
+           quitado en la línea suplementaria va aparte de lo de Obamacare */
+        var quitada = filas ? (f.quitadosSupp || []).some(function (q) { return cabe(q, x.nombre); }) : removedByAgent(f, x.nombre);
         if (x.titular || !val(x.nombre) || quitada) { return; }
         var nombre = upper(x.nombre), orig = { nombre: nombre, taxes: true, cobertura: true };
         p = { nombre: nombre, parentesco: "", taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "", auto: true, orig: orig };
         keys.forEach(function (k) { p[k] = x[k]; orig[k] = x[k]; });
         FLAG_KEYS.forEach(function (k) { if (typeof x[k] === "boolean") { p[k] = x[k]; orig[k] = x[k]; } });
+        if (filas) { p.fila = nombre; }
         f.personas.push(p);
         n++;
         return;
       }
       if (!weak) { confirmMember(p, x.nombre); }
+      if (filas && !x.titular) { p.fila = upper(x.nombre); }
       p.orig = p.orig || {};
       p.filled = p.filled || {};
       keys.forEach(function (k) {
@@ -2212,7 +2235,11 @@
        miembro */
     if (!other && d.soloPila) {
       var account = val(d.nombreCuenta) || val(d.titularCuenta);
-      var ours = nameWords([f.nombres].concat((f.personas || []).map(function (p) { return p.nombre; })).join(" "));
+      /* lo que otro documento agregó en otra línea (los asegurados de una
+         aplicación suplementaria) no dice de quién es esta página */
+      var otraLinea = !!res.line && res.line !== line;
+      var hogar = (f.personas || []).filter(function (p) { return !(otraLinea && p.auto); });
+      var ours = nameWords([f.nombres].concat(hogar.map(function (p) { return p.nombre; })).join(" "));
       other = disjoint(ours, nameWords([account].concat(U.parseList(d.miembros)).join(" ")));
       if (other) { d = Object.assign({}, d, { nombres: account }); }
     } else if (!other && !apDoc.length && !nameWords(d.nombres).length && val(d.titularCuenta)) {
@@ -2307,6 +2334,7 @@
     changeSheet: changeSheet,
     reportLines: reportLines,
     docConflicts: docConflicts,
+    tablaAjena: tablaAjena,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,
     buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, warnings: warnings, cambios: cambios,

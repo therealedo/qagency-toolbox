@@ -113,6 +113,8 @@
       direccion: "", clienteTel: "", clienteEmail: "", idioma: "es",
       /* Cambios: personas de un documento que se quitaron y si el hogar vino de un documento */
       quitados: [], hogarPdf: false,
+      /* las quitadas en la línea suplementaria: no son cambios de Obamacare */
+      quitadosSupp: [],
       /* filas de documentos o planes cotizados que el agente borró */
       descartados: []
     };
@@ -885,7 +887,7 @@
       case "taxes": case "cobertura": ps[i][act] = !ps[i][act]; (ps[i].hand = ps[i].hand || {})[act] = true; delete ps[i].auto; renderPersonas(); break;
       case "remove-person":
         /* quitar a alguien que trajo un documento es un cambio */
-        if (ps[i].orig && ps[i].orig.nombre) { S.f.quitados.push(ps[i].orig.nombre); }
+        if (ps[i].orig && ps[i].orig.nombre) { (S.line === "supp" ? S.f.quitadosSupp : S.f.quitados).push(ps[i].orig.nombre); }
         ps.splice(i, 1); renderPersonas(); renderDocs(); break;
       case "add-person":
         ps.forEach(function (p) { p.open = false; });
@@ -3246,7 +3248,7 @@
     /* los grupos vuelven solo si otro My Plans & Programs los trae */
     S.f.grupos = []; S.f.titularPlan = "";
     /* sin documentos no queda nadie que se haya quitado de ellos */
-    if (!S.files.length) { S.f.quitados = []; S.f.descartados = []; }
+    if (!S.files.length) { S.f.quitados = []; S.f.quitadosSupp = []; S.f.descartados = []; }
     /* las casillas del Network que marcó un documento se vuelven a marcar
        solo si otro documento las marca */
     [entry].concat(S.files).forEach(function (f) { if (f.res && f.res.net) { S.f.net[f.res.net] = false; } });
@@ -3297,6 +3299,9 @@
     var fields = Object.assign({}, res.fields);
     /* el Writing ID ya no se usa (basta el NPN): si un documento lo trae, se ignora */
     delete fields.escritura;
+    /* la aplicación suplementaria asegura primero a alguien que no es el
+       titular del caso: su tabla, su DOB y su sexo no se usan */
+    if (S.line === "supp" && N.tablaAjena(S.f, fields)) { delete fields.personas; delete fields.dob; delete fields.genero; }
     /* lo que va a las listas o a los selectores se aparta del resto */
     var special = {};
     ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila"].forEach(function (k) {

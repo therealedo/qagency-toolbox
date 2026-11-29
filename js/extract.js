@@ -1717,7 +1717,7 @@
   var INSURED_HEAD = /^\s*(1\.\s*Primary\b(?:\s*Proposed)?|2\.\s*Spouse\b\/?|3\.\s*Dependents?\b|[A-H]\.\s*Dependents?\b)\s*/i;
   /* con la columna angosta queda un solo espacio antes del sexo; sin sexo
      hacen falta dos antes de la fecha */
-  var INSURED_ROW = /^([^,]+,[^,]+?)(?:\s+([MF])\s+|\s{2,})(\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2}))(?!\d)(.*)$/;
+  var INSURED_ROW = /^([^,]+,[^,]+?)(?:\s+([MFmf]|[Mm][Aa][Ll][Ee]|[Ff][Ee][Mm][Aa][Ll][Ee])\s+|\s{2,})(\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2}))(?!\d)(.*)$/;
   /* la coma y la fecha ya dicen que es una persona: cualquier letra y
      cualquier cantidad de nombres ("Maria de los Angeles") */
   var INSURED_PART = /^\p{L}[\p{L}'’\-]*(?: \p{L}[\p{L}'’\-]*)*$/u;
@@ -1728,9 +1728,16 @@
     var jr = p[1].match(/^(.+?) (JR|SR|II|III|IV)( .*)?$/i);
     return (jr ? jr[1] + (jr[3] || "") + " " + p[0] + " " + jr[2] : p[1] + " " + p[0]).toUpperCase();
   }
+  /* junto al renglón y en la columna del SSN puede haber otras cosas
+     ("Pending", "None"): solo cuenta una palabra de parentesco */
+  var KIN_ES = [[/^(conyuge|esposo|esposa)$/, "Cónyuge"], [/^(hijo|hija|hijastro|hijastra)$/, "Hijo/a"],
+    [/^(padre|madre)$/, "Padre/Madre"], [/^(hermano|hermana)$/, "Hermano/a"]];
+  var KIN_OTHER = /^(nephew|niece|grand(child|son|daughter|parent|mother|father)|cousin|uncle|aunt|ward|foster ?(child|son|daughter)|sobrin[oa]|niet[oa]|prim[oa]|ti[oa]|abuel[oa])$/;
   function insuredKin(t) {
-    var w = String(t || "").replace(/list\s+relationship\s+below/i, " ").replace(/[^A-Za-z ]+/g, " ").trim();
-    return /^[A-Za-z]{3,}( [A-Za-z]{3,})?$/.test(w) ? kinOf(w) : "";
+    var w = U.stripAccents(String(t || "")).toLowerCase().replace(/list\s+relationship\s+below/, " ")
+      .replace(/[^a-z]+/g, " ").trim().replace(/^step /, "step");
+    var known = KIN.concat(KIN_ES).filter(function (k) { return k[0].test(w); })[0];
+    return known ? known[1] : KIN_OTHER.test(w) ? "Otro" : "";
   }
   function insuredPeople(doc, f) {
     var lines = linesBetween(doc, /^\s*PERSONS\s+TO\s+BE\s+INSURED\b/i, /^\s*\d+\.\s*(Resident|Mailing)\s*Address\b|^\s*\d+\.\s*Phone\b/i).slice(0, 60);
@@ -1754,7 +1761,8 @@
     var out = rows.map(function (r) {
       var o = {};
       if (r.role === "titular") {
-        o.nombre = U.collapse((f.nombres || "") + " " + (f.apellidos || "")) || r.name;
+        /* como está en su fila: así se sabe si es el titular del caso */
+        o.nombre = r.name;
         o.titular = true;
         if (r.sex && !f.genero) { f.genero = r.sex; }
         if (r.dob) { f.dob = r.dob; }

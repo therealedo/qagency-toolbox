@@ -1393,7 +1393,7 @@ const hijas = [
   { nombre: "MARIA JOSE MENA OCHOA", dob: "03/04/2015" },
   { nombre: "MARIA FERNANDA MENA OCHOA", dob: "08/09/2019" }
 ];
-const julio = (personas, quitados) => ({ nombres: "JULIO", apellidos: "MENA DUARTE", quitados: quitados || [],
+const julio = (personas, quitados) => ({ nombres: "JULIO", apellidos: "MENA DUARTE", quitadosSupp: quitados || [],
   personas: [{ titular: true, taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "" }].concat(personas || []) });
 const nombres = (f) => f.personas.slice(1).map((p) => [p.nombre, p.dob]);
 const dos = [["MARIA JOSE MENA OCHOA", "03/04/2015"], ["MARIA FERNANDA MENA OCHOA", "08/09/2019"]];
@@ -2647,4 +2647,72 @@ test("hijos solos: My Plans & Programs lleva sus nombres de pila, con un plan o 
   assert.equal(nameOf(hijos({ grupos: [] }), "plans"), "Mendez Rivas, Rosalba_Lucia_Tomas_Pedro_Ines - OC_My Plans & Programs Ambetter 2027 JAN");
   /* los demás archivos, solo el titular */
   assert.ok(N.buildFileNames(hijos({ grupos: [] })).filter((f) => f.k !== "plans").every((f) => f.name.startsWith("Mendez Rivas, Rosalba - ")));
+});
+
+test("tablaAjena: la tabla de asegurados solo sirve si su titular es el del caso", () => {
+  const doc = (fila, nombres, apellidos) => ({ nombres: nombres || "", apellidos: apellidos || "",
+    personas: (fila ? [{ nombre: fila, titular: true }] : []).concat({ nombre: "ALBA ROSA MENA OCHOA" }) });
+  const caso = (nombres, apellidos) => ({ nombres: nombres, apellidos: apellidos });
+  /* la app asegura primero a la hija, o al cónyuge */
+  assert.equal(N.tablaAjena(caso("JULIO", "MENA DUARTE"), doc("ALBA ROSA MENA OCHOA")), true);
+  assert.equal(N.tablaAjena(caso("RAMON", "LUNA PRIETO"), doc("SILVIA LUNA PRIETO")), true);
+  /* la misma persona escrita más corta, con guion o con inicial */
+  assert.equal(N.tablaAjena(caso("Julio", "Mena"), doc("JULIO MENA DUARTE")), false);
+  assert.equal(N.tablaAjena(caso("ANA", "TORRES-RIVERA"), doc("ANA TORRES RIVERA")), false);
+  assert.equal(N.tablaAjena(caso("JULIO A.", "MENA DUARTE"), doc("JULIO ALBERTO MENA DUARTE")), false);
+  /* sin nombre en el caso vale el del documento */
+  assert.equal(N.tablaAjena(caso("", ""), doc("JULIO MENA DUARTE", "JULIO", "MENA DUARTE")), false);
+  assert.equal(N.tablaAjena(caso("", ""), doc("ALBA ROSA MENA OCHOA", "JULIO", "MENA DUARTE")), true);
+  /* sin la fila del titular decide el nombre del documento */
+  assert.equal(N.tablaAjena(caso("JULIO", "MENA DUARTE"), doc("", "JULIO", "MENA DUARTE")), false);
+  assert.equal(N.tablaAjena(caso("JULIO", "MENA DUARTE"), doc("")), true);
+  /* sin tabla no hay nada que apartar */
+  assert.equal(N.tablaAjena(caso("RAMON", "LUNA"), { nombres: "SILVIA", apellidos: "LUNA" }), false);
+});
+
+test("mergeHousehold suplementario: a quien el agente le corrigió el apellido no vuelve como otra persona", () => {
+  const filas = [hijas[0], { nombre: "ALBA ROSA MENA OCHOGA", dob: "06/15/2021" }];
+  const f = julio();
+  N.mergeHousehold(f, filas, 3, false, true);
+  const alba = f.personas[1];
+  alba.nombre = "ALBA ROSA MENA OCHOA";
+  delete alba.auto;
+  N.mergeHousehold(f, filas, 3, false, true);
+  assert.deepEqual(nombres(f), [["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
+  /* al quitar otro documento se vacía lo leído y se vuelve a usar la app */
+  delete alba.orig; delete alba.filled; alba.dob = "";
+  N.mergeHousehold(f, filas, 3, false, true);
+  assert.deepEqual(nombres(f), [["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
+});
+
+test("mergeHousehold suplementario: una fila reescrita con otra persona no recibe sus datos", () => {
+  const filas = [hijas[0], { nombre: "ALBA ROSA MENA OCHOA", dob: "06/15/2021" }];
+  const f = julio();
+  N.mergeHousehold(f, filas, 3, false, true);
+  Object.assign(f.personas[1], { nombre: "PEDRO MENA OCHOA", dob: "" });
+  delete f.personas[1].auto; delete f.personas[1].orig; delete f.personas[1].filled;
+  N.mergeHousehold(f, filas, 3, false, true);
+  assert.deepEqual(nombres(f), [["PEDRO MENA OCHOA", ""], ["ALBA ROSA MENA OCHOA", "06/15/2021"]]);
+});
+
+test("mergeHousehold suplementario: el apellido con guion es el mismo, y lo quitado en Obamacare no cuenta", () => {
+  const f = julio([{ nombre: "SOFIA MENA-OCHOA", taxes: true, cobertura: true, dob: "" }]);
+  N.mergeHousehold(f, [hijas[0], { nombre: "SOFIA MENA OCHOA", dob: "06/15/2021" }], 3, false, true);
+  assert.deepEqual(nombres(f), [["SOFIA MENA-OCHOA", "06/15/2021"]]);
+  const g = julio();
+  g.quitados = ["ALBA ROSA MENA OCHOA"];
+  N.mergeHousehold(g, [hijas[0], { nombre: "ALBA ROSA MENA OCHOA" }], 3, false, true);
+  assert.equal(g.personas.length, 2);
+});
+
+test("docConflicts: quien agregó una aplicación suplementaria no deja pasar la terminación de otro cliente", () => {
+  const f = { nombres: "ANA", apellidos: "TORRES", personas: [{ titular: true },
+    { nombre: "SOFIA TORRES", auto: true }, { nombre: "LUIS TORRES" }] };
+  const page = (cuenta) => ({ line: "oc", fields: { soloPila: true, nombreCuenta: cuenta, miembros: "Marco" } });
+  assert.equal(N.docConflicts(f, "supp", page("Sofia")).length, 1);
+  /* lo que el agente confirmó y el titular siguen contando */
+  assert.deepEqual(N.docConflicts(f, "supp", page("Luis")), []);
+  assert.deepEqual(N.docConflicts(f, "supp", page("Ana")), []);
+  /* en la misma línea, como siempre */
+  assert.deepEqual(N.docConflicts(f, "oc", page("Sofia")), []);
 });
