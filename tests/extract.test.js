@@ -419,10 +419,20 @@ const SUPP_DOCS = {
   /* la prima es el total mensual de la tabla, no un rider ni "Premium Amount Sent" */
   "Supp App Allstate Accident": Object.assign({}, SUPP_APP, { fields: { clienteEmail: "julio.mena@example.com", clienteTel: "(555) 010-4455", direccion: "700 Palmetto Rd, Venice, FL 34285",
     nombres: "JULIO", apellidos: "MENA DUARTE", compania: ALLSTATE, producto: "Accident", plan: "Accident Medical Expense Plan",
-    prima: "$12.89", efectiva: "01/01/2027", beneficiario: "Mena Ochoa, Alba", agente: "LUCIA FERRER CAMPOS" } }),
+    prima: "$12.89", efectiva: "01/01/2027", beneficiario: "Mena Ochoa, Alba", agente: "LUCIA FERRER CAMPOS",
+    /* "Persons to be insured": el titular con su DOB y su sexo */
+    genero: "o", dob: "05/09/1993", personas: [{ nombre: "JULIO MENA DUARTE", titular: true, dob: "05/09/1993" }] } }),
   "Supp App Allstate Accident Spouse": Object.assign({}, SUPP_APP, { fields: { clienteEmail: "silvia.luna@example.com", clienteTel: "(555) 010-5501", direccion: "45000 Bay View Way, Fort Myers, FL 33901",
     nombres: "SILVIA", apellidos: "LUNA PRIETO", compania: ALLSTATE, producto: "Accident", plan: "Accident Medical Expense Plan",
-    prima: "$26.61", efectiva: "01/01/2027", beneficiario: "Luna Prieto, Ramon", agente: "LUCIA FERRER CAMPOS" } }),
+    prima: "$26.61", efectiva: "01/01/2027", beneficiario: "Luna Prieto, Ramon", agente: "LUCIA FERRER CAMPOS",
+    genero: "a", dob: "02/14/1986", personas: [{ nombre: "SILVIA LUNA PRIETO", titular: true, dob: "02/14/1986" },
+      { nombre: "RAMON LUNA PRIETO", parentesco: "Cónyuge", dob: "09/09/1984", sexo: "o" }] } }),
+  /* un dependiente en la fila "A. Dependents", sin parentesco escrito */
+  "Supp App Allstate Accident Dependent": Object.assign({}, SUPP_APP, { fields: { clienteEmail: "julio.mena@example.com", clienteTel: "(555) 010-4455", direccion: "700 Palmetto Rd, Venice, FL 34285",
+    nombres: "JULIO", apellidos: "MENA DUARTE", compania: ALLSTATE, producto: "Accident", plan: "Accident Medical Expense Plan",
+    prima: "$12.89", efectiva: "01/01/2027", beneficiario: "Mena Ochoa, Alba", agente: "LUCIA FERRER CAMPOS",
+    genero: "o", dob: "05/09/1993", personas: [{ nombre: "JULIO MENA DUARTE", titular: true, dob: "05/09/1993" },
+      { nombre: "ALBA ROSA MENA OCHOA", dob: "06/15/2021", sexo: "a" }] } }),
   /* Florida Blue no muestra la prima en la aplicación */
   "Supp App Dental Florida Blue": Object.assign({}, SUPP_APP, { fields: {
     nombres: "MARIO", apellidos: "BENITEZ", compania: carrierOf("supp", "Florida Combined Life"), producto: "Dental",
@@ -484,6 +494,38 @@ for (const [name, exp] of Object.entries(SUPP_DOCS)) {
     assert.equal(X.extract(fixture(name), "scan0001.pdf", "mc").type, exp.type);
   });
 }
+
+/* La tabla "Persons to be insured" con otras filas en A y B (cada una y la
+   línea de su parentesco). */
+const insured = (rowA, kinA, rowB, kinB) => X.extract(fixture("Supp App Allstate Accident Dependent")
+  .replace(/^A\. Dependents.*\nlist relationship below.*\nB\. Dependents.*\nlist relationship below.*$/m,
+    () => ["A. Dependents           " + rowA, kinA || "list relationship below",
+      "B. Dependents" + (rowB ? "           " + rowB : ""), kinB || "list relationship below"].join("\n")),
+  "x.pdf", "supp").fields.personas.slice(1);
+
+test("Supp Allstate: una columna angosta no mete la letra del sexo en el nombre", () => {
+  const alba = [{ nombre: "ALBA ROSA MENA OCHOA", dob: "06/15/2021", sexo: "a" }];
+  assert.deepEqual(insured("Mena Ochoa, Alba Rosa F     06/15/2021"), alba);
+  assert.deepEqual(insured("Mena Ochoa, Alba Rosa F 06/15/2021"), alba);
+  assert.deepEqual(insured("Mena Ochoa, Alba R.      06/15/2021"), [{ nombre: "ALBA R MENA OCHOA", dob: "06/15/2021" }]);
+});
+
+test("Supp Allstate: el parentesco escrito es solo de la fila de su bloque", () => {
+  const sin = [{ nombre: "ALBA ROSA MENA OCHOA", dob: "06/15/2021", sexo: "a" }];
+  assert.deepEqual(insured("Mena Ochoa, Alba Rosa    F    06/15/2021", "", "Mena Ruiz, Pablo Andres    M", "Stepson list relationship below"), sin);
+  assert.deepEqual(insured("Mena Ochoa, Alba Rosa    F    06/15/2021", "", "Mena Ruiz, Pablo    M    3/3/2015", "Nephew list relationship below"),
+    sin.concat({ nombre: "PABLO MENA RUIZ", parentesco: "Otro", dob: "03/03/2015", sexo: "o" }));
+});
+
+test("Supp Allstate: nombres largos y con cualquier acento, y el JR al final", () => {
+  assert.deepEqual(insured("Mena Ochoa, Maria de los Angeles    F    06/15/2021", "", "Mena de la Cruz, Inês    F    3/3/2015")
+    .map((p) => p.nombre), ["MARIA DE LOS ANGELES MENA OCHOA", "INÊS MENA DE LA CRUZ"]);
+  assert.deepEqual(insured("Mena Duarte, Julio Jr.    M    3/4/2015", "Son list relationship below"),
+    [{ nombre: "JULIO MENA DUARTE JR", parentesco: "Hijo/a", dob: "03/04/2015", sexo: "o" }]);
+  /* el JR antes de la inicial, y un acento escrito como letra más marca */
+  assert.deepEqual(insured("Mena Duarte, Julio Jr. A.    M    3/4/2015", "", "Mena Ochoa, Inês    F    3/3/2015")
+    .map((p) => p.nombre), ["JULIO A MENA DUARTE JR", "INÊS MENA OCHOA"]);
+});
 
 /* -------------------------------------------- documentos de Obamacare */
 

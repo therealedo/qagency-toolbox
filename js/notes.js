@@ -1361,7 +1361,9 @@
        vaciarlos si se quita el documento.
      - `weak`: un dato que no es de la persona sino del hogar (el ingreso del
        hogar de la carta de elegibilidad, puesto en el titular): solo llena
-       un campo vacío y cede ante cualquier dato de la persona. */
+       un campo vacío y cede ante cualquier dato de la persona.
+     - `distintas`: la lista es la tabla de asegurados de una aplicación
+       suplementaria, una fila por persona (ver `porFila`). */
   /* `sexo` ("a" / "o") no tiene campo en el hogar: sale en la hoja de cambios */
   var HOGAR_KEYS = ["parentesco", "estatus", "ingreso", "dob", "sexo"];
   var FLAG_KEYS = ["cobertura", "dependiente"];
@@ -1370,16 +1372,53 @@
     if (k === "dob") { return same(dateOrText(a), dateOrText(b)); }
     return same(a, b);
   }
-  function mergeHousehold(f, list, rank, weak) {
+  /* La misma persona escrita de dos formas: el mismo primer nombre y cada
+     palabra del nombre corto (o su inicial) está en el largo. "Maria Jose" y
+     "Maria Fernanda" no caben una en otra. */
+  function cabe(a, b) {
+    var x = words(String(a).replace(/\./g, "")), y = words(String(b).replace(/\./g, ""));
+    var corto = x.length <= y.length ? x : y, largo = (corto === x ? y : x).slice();
+    if (!corto.length || x[0] !== y[0] || (corto.length > 1 && suffixOf(x) !== suffixOf(y))) { return false; }
+    return corto.every(function (w) {
+      var i = largo.indexOf(w);
+      for (var j = 0; i < 0 && j < largo.length; j++) {
+        if ((w.length === 1 || largo[j].length === 1) && largo[j][0] === w[0]) { i = j; }
+      }
+      if (i < 0) { return false; }
+      largo.splice(i, 1);
+      return true;
+    });
+  }
+  /* Quién de la lista ya está, cuando cada fila es otra persona: cada una del
+     hogar recibe una sola fila, primero la de su nombre completo, y una fila
+     que no es la del titular nunca es él (el hijo que se llama como el padre). */
+  function porFila(f, list) {
+    var tomadas = [], quien = [];
+    function libres() { return f.personas.filter(function (p) { return !p.titular && tomadas.indexOf(p) < 0; }); }
+    function tomar(i, p) { if (p) { quien[i] = p; tomadas.push(p); } }
+    list.forEach(function (x, i) {
+      tomar(i, x.titular ? findMember(f, x.nombre, true) : libres().filter(function (p) { return sameName(p.nombre, x.nombre); })[0]);
+    });
+    list.forEach(function (x, i) {
+      if (quien[i] || x.titular) { return; }
+      var ps = libres().filter(function (p) { return cabe(p.nombre, x.nombre); });
+      if (ps.length === 1) { tomar(i, ps[0]); }
+    });
+    return quien;
+  }
+  function mergeHousehold(f, list, rank, weak, distintas) {
     var n = 0, r = weak ? 0 : (rank == null ? 1 : rank);
     f.personas = f.personas || [];
     /* una lista de personas con nombre es el hogar del documento */
     if (!weak && (list || []).some(function (x) { return val(x.nombre); })) { f.hogarPdf = true; }
-    (list || []).forEach(function (x) {
+    var filas = distintas ? porFila(f, list || []) : null;
+    (list || []).forEach(function (x, i) {
       var keys = HOGAR_KEYS.filter(function (k) { return val(x[k]) && !(k === "parentesco" && x.titular); });
-      var p = findMember(f, x.nombre, x.titular);
+      var p = filas ? filas[i] : findMember(f, x.nombre, x.titular);
       if (!p) {
-        if (x.titular || !val(x.nombre) || removedByAgent(f, x.nombre)) { return; }
+        /* con filas distintas, quitar a una hermana no quita a la otra */
+        var quitada = filas ? (f.quitados || []).some(function (q) { return cabe(q, x.nombre); }) : removedByAgent(f, x.nombre);
+        if (x.titular || !val(x.nombre) || quitada) { return; }
         var nombre = upper(x.nombre), orig = { nombre: nombre, taxes: true, cobertura: true };
         p = { nombre: nombre, parentesco: "", taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "", auto: true, orig: orig };
         keys.forEach(function (k) { p[k] = x[k]; orig[k] = x[k]; });

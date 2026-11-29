@@ -1709,6 +1709,67 @@
     if (full) { setName(f, full); }
   }
 
+  /* Allstate (Integon), "PERSONS TO BE INSURED": una fila por persona,
+     "Apellidos, Nombres  Sexo  Fecha de nacimiento". El titular va debajo de
+     "1. Primary Proposed", el cónyuge junto a "2. Spouse/" y cada
+     dependiente en su fila "A. Dependents" (su parentesco, si se escribió,
+     junto a "list relationship below"). */
+  var INSURED_HEAD = /^\s*(1\.\s*Primary\b(?:\s*Proposed)?|2\.\s*Spouse\b\/?|3\.\s*Dependents?\b|[A-H]\.\s*Dependents?\b)\s*/i;
+  /* con la columna angosta queda un solo espacio antes del sexo; sin sexo
+     hacen falta dos antes de la fecha */
+  var INSURED_ROW = /^([^,]+,[^,]+?)(?:\s+([MF])\s+|\s{2,})(\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2}))(?!\d)(.*)$/;
+  /* la coma y la fecha ya dicen que es una persona: cualquier letra y
+     cualquier cantidad de nombres ("Maria de los Angeles") */
+  var INSURED_PART = /^\p{L}[\p{L}'’\-]*(?: \p{L}[\p{L}'’\-]*)*$/u;
+  function insuredName(t) {
+    var p = String(t).normalize("NFC").replace(/\./g, "").split(",").map(U.collapse);
+    if (p.length !== 2 || !INSURED_PART.test(p[0]) || !INSURED_PART.test(p[1])) { return ""; }
+    /* "Last, First M.I.": un JR escrito tras el nombre va al final */
+    var jr = p[1].match(/^(.+?) (JR|SR|II|III|IV)( .*)?$/i);
+    return (jr ? jr[1] + (jr[3] || "") + " " + p[0] + " " + jr[2] : p[1] + " " + p[0]).toUpperCase();
+  }
+  function insuredKin(t) {
+    var w = String(t || "").replace(/list\s+relationship\s+below/i, " ").replace(/[^A-Za-z ]+/g, " ").trim();
+    return /^[A-Za-z]{3,}( [A-Za-z]{3,})?$/.test(w) ? kinOf(w) : "";
+  }
+  function insuredPeople(doc, f) {
+    var lines = linesBetween(doc, /^\s*PERSONS\s+TO\s+BE\s+INSURED\b/i, /^\s*\d+\.\s*(Resident|Mailing)\s*Address\b|^\s*\d+\.\s*Phone\b/i).slice(0, 60);
+    var rows = [], role = "", cur = null;
+    lines.forEach(function (l) {
+      var s = l.trim(), head = s.match(INSURED_HEAD);
+      if (head) {
+        role = /^1/.test(head[1]) ? "titular" : /^2/.test(head[1]) ? "spouse" : /^3/.test(head[1]) ? "" : "dep";
+        s = s.slice(head[0].length);
+        cur = null;
+      }
+      /* el parentesco escrito del dependiente de este bloque */
+      if (!head && cur && cur.role === "dep" && !cur.kin && /list\s+relationship\s+below/i.test(s)) { cur.kin = insuredKin(s); }
+      var m = role && s.match(INSURED_ROW);
+      var name = m ? insuredName(m[1]) : "";
+      if (!name || (role !== "dep" && rows.some(function (r) { return r.role === role; }))) { return; }
+      cur = { role: role, name: name, sex: vSex(m[2] || ""), dob: vBirth(m[3]), kin: role === "dep" ? insuredKin(m[4]) : "" };
+      rows.push(cur);
+    });
+    if (!rows.length) { return; }
+    var out = rows.map(function (r) {
+      var o = {};
+      if (r.role === "titular") {
+        o.nombre = U.collapse((f.nombres || "") + " " + (f.apellidos || "")) || r.name;
+        o.titular = true;
+        if (r.sex && !f.genero) { f.genero = r.sex; }
+        if (r.dob) { f.dob = r.dob; }
+      } else {
+        o.nombre = r.name;
+        var kin = r.role === "spouse" ? "Cónyuge" : r.kin;
+        if (kin) { o.parentesco = kin; }
+      }
+      if (r.dob) { o.dob = r.dob; }
+      if (!o.titular && r.sex) { o.sexo = r.sex; }
+      return o;
+    });
+    f.personas = out;
+  }
+
   /* Tabla de pagos con columnas: "Initial Premium:  Annual  Monthly" sobre
      "Accident Medical Expense Plan  $154.68  $12.89" y "Initial Total Premium
      ...", o "Initial Payment  Monthly Payment" sobre "$62.66  $62.66". La
@@ -1905,6 +1966,7 @@
     if (!f.nombres) { suppHolder(doc, f); }
     var sex = boxSex(doc);
     if (sex) { f.genero = sex; }
+    insuredPeople(doc, f);
     f.plan = suppPlan(doc);
     f.prima = suppPremium(doc);
     f.efectiva = suppDate(doc);

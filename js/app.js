@@ -3369,13 +3369,18 @@
       applied += mergePlanes(special.planes);
     }
     var sent = [];
-    if (S.line === "oc") {
-      /* las personas del App Summary: parentesco, estatus, ingreso anual y DOB */
-      if (special.personas) { applied += N.mergeHousehold(S.f, special.personas, rank); }
-      /* el DOB del documento es del titular; el ingreso, del hogar (la carta
-         de elegibilidad): va al titular solo si nadie dijo el suyo */
-      var dob = U.parseDate(special.dob), ing = U.parseMoney(special.ingreso);
+    /* las personas del documento (App Summary; en suplementario, las que se
+       aseguran): parentesco, estatus, ingreso anual y DOB. El DOB del
+       documento es del titular. */
+    if (S.line === "oc" || S.line === "supp") {
+      if (special.personas) { applied += N.mergeHousehold(S.f, special.personas, rank, false, S.line === "supp"); }
+      var dob = U.parseDate(special.dob);
       if (dob) { applied += N.mergeHousehold(S.f, [{ titular: true, dob: dob }], rank); }
+    }
+    if (S.line === "oc") {
+      /* el ingreso es del hogar (la carta de elegibilidad): va al titular
+         solo si nadie dijo el suyo */
+      var ing = U.parseMoney(special.ingreso);
       if (ing) { applied += N.mergeHousehold(S.f, [{ titular: true, ingreso: ing }], rank, true); }
       if (special.hogar) { S.f.hogarDoc = special.hogar; }
       if (special.docs) { applied += N.mergeDocs(S.f, special.docs, sent, S.files); }
