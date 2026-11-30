@@ -1532,7 +1532,10 @@
   }
   /* La línea de un documento: la suya, o la de la pestaña en la que se usó
      uno que no tiene (un recibo de pago). */
-  function fileLine(f) { return (f && f.res && f.res.line) || (f && f.lineFor) || ""; }
+  function fileLine(f) { return (f && f.res && (f.res.line || homeLine(f.res))) || (f && f.lineFor) || ""; }
+  /* Un documento sin línea propia que solo tiene sentido en una: el
+     consentimiento de Obamacare, aunque se suelte en otra pestaña. */
+  function homeLine(res) { return res && res.type === "consent" ? "oc" : ""; }
 
   /* ------------------------------------------------ cada producto lo suyo --
      Cada pestaña (Obamacare, Medicare, Suplementario) guarda su compañía,
@@ -1573,7 +1576,7 @@
      compañía y los números de esa pestaña (vacíos si no se abrió). */
   function lineIdentity(f, snap) {
     var p = (snap && snap.f) || {};
-    return { nombres: f.nombres, apellidos: f.apellidos, personas: f.personas, compania: val(p.compania), confirmacion: val(p.confirmacion), poliza: val(p.poliza), appId: "" };
+    return { nombres: f.nombres, apellidos: f.apellidos, personas: f.personas, compania: val(p.compania), confirmacion: val(p.confirmacion), poliza: val(p.poliza), appId: val(p.appId) };
   }
   /* Volver a leer un documento (el texto corregido en «Ver texto») hace otra
      entrada: sigue siendo el mismo archivo, que se guarda en el Network, con
@@ -1581,7 +1584,12 @@
      de las palabras ya no sirven para el texto corregido. */
   function rereadEntry(src) {
     var e = { name: src ? src.name : "Texto pegado", status: "reading", applied: 0 };
-    ["file", "ocr", "ocrPages", "ocrTotal", "carrier"].forEach(function (k) { if (src && src[k] != null) { e[k] = src[k]; } });
+    /* sigue en la pestaña en que se usó (o se soltó) */
+    ["file", "ocr", "ocrPages", "ocrTotal", "carrier", "lineFor", "dropLine"].forEach(function (k) { if (src && src[k] != null) { e[k] = src[k]; } });
+    /* el de otro cliente sigue apartado mientras el caso no tenga con qué
+       compararlo; «Usar igual» se vuelve a pedir */
+    var otro = src && !src.force ? (src.held || []).filter(isOtherClient) : [];
+    if (otro.length) { e.held = otro; }
     return e;
   }
   /* El agente que trae el último documento del cliente (el App Summary del
@@ -2334,30 +2342,44 @@
     while (i < w.length && comunes.indexOf(w[i]) < 0) { i++; }
     return w.slice(0, i);
   }
+  /* 2: la misma palabra; 1: una letra de tecleo; 0: otra */
   function palabraIgual(a, b) {
-    if (a === b) { return true; }
-    if (a.replace(/[AOE]$/, "") === b.replace(/[AOE]$/, "")) { return false; }
-    return Math.min(a.length, b.length) >= 5 && casi(a, b);
+    if (a === b) { return 2; }
+    if (a.replace(/[AOE]$/, "") === b.replace(/[AOE]$/, "")) { return 0; }
+    return Math.min(a.length, b.length) >= 5 && casi(a, b) ? 1 : 0;
   }
+  /* true, false, null (no se sabe) o "casi": cabe, pero solo con una letra
+     de tecleo */
   function mismaPila(a, b, apellidosB) {
     var sb = nameWords(apellidosB), comunes = nameWords(a).filter(function (w) { return sb.indexOf(w) >= 0; });
     var x = pilaAntes(a, comunes), y = pilaAntes(b, comunes);
     if (!x.length || !y.length) { return null; }
-    var corto = x.length <= y.length ? x : y, largo = corto === x ? y : x;
-    return corto.every(function (w) { return largo.some(function (z) { return palabraIgual(w, z); }); });
+    var corto = x.length <= y.length ? x : y, largo = corto === x ? y : x, tecleo = false;
+    var cabe = corto.every(function (w) {
+      var m = largo.reduce(function (best, z) { return Math.max(best, palabraIgual(w, z)); }, 0);
+      if (m === 1) { tecleo = true; }
+      return m > 0;
+    });
+    return cabe && tecleo ? "casi" : cabe;
   }
   /* El documento es de otra persona con el apellido del caso: no es el
-     titular, ni nadie de Personas del hogar, ni nombra al titular entre su
-     gente (el App Summary a nombre del cónyuge), y si los dos tienen DOB no es
-     el mismo (un apodo: PEPE y JOSE). */
+     titular, ni nadie de Personas del hogar o de un documento ya usado del
+     caso (conocidos: el App Summary a nombre del cónyuge), ni nombra al
+     titular entre su gente, y si los dos tienen DOB no es el mismo (un
+     apodo: PEPE y JOSE). Un nombre que solo se parece por una letra (ANDRES y
+     ANDREA) con otro DOB también es otra persona. */
   function otroDelApellido(f, d) {
     var doc = fullName(d.nombres, d.apellidos), caso = fullName(f.nombres, f.apellidos);
-    if (mismaPila(caso, doc, d.apellidos) !== false) { return false; }
-    if ((f.personas || []).some(function (p) { return !p.titular && val(p.nombre) && mismaPila(p.nombre, doc, d.apellidos) === true; })) { return false; }
-    var gente = (d.personas || []).map(function (p) { return p.nombre; }).concat((d.docs || []).map(function (x) { return x.persona; }));
-    if (gente.some(function (n) { return val(n) && mismaPila(n, caso, f.apellidos) === true; })) { return false; }
     var tit = (f.personas || []).filter(function (p) { return p.titular; })[0] || {};
-    var dc = U.parseDate(tit.dob), dd = U.parseDate(d.dob);
+    var dc = U.parseDate(tit.dob), dd = U.parseDate(d.dob), otroDob = !!(dc && dd && dc !== dd);
+    var igual = mismaPila(caso, doc, d.apellidos);
+    if (igual === true || igual === null || (igual === "casi" && !otroDob)) { return false; }
+    if (igual === "casi") { return true; }
+    function cabe(r) { return r === true || r === "casi"; }
+    function suyo(n) { return val(n) && cabe(mismaPila(n, doc, d.apellidos)); }
+    if ((f.personas || []).some(function (p) { return !p.titular && suyo(p.nombre); }) || (f.conocidos || []).some(suyo)) { return false; }
+    var gente = (d.personas || []).map(function (p) { return p.nombre; }).concat((d.docs || []).map(function (x) { return x.persona; }));
+    if (gente.some(function (n) { return val(n) && cabe(mismaPila(n, caso, f.apellidos)); })) { return false; }
     return !(dc && dd && dc === dd);
   }
 
@@ -2430,11 +2452,17 @@
 
   /* «Usar igual» usa los datos del documento, pero no cambia el cliente, la
      compañía ni los números que el caso ya tiene: los llena solo si faltan.
-     Así los demás documentos no se guardan con el nombre de otro. */
+     Así los demás documentos no se guardan con el nombre de otro. fill: los
+     que faltaban al pulsar «Usar igual» (al volver a usar los documentos, el
+     del caso los vuelve a llenar). Con otra compañía en el caso tampoco
+     cambia el producto (productKeys: plan, prima, pago...). */
   var CASE_KEYS = ["nombres", "apellidos", "compania", "confirmacion", "appId", "poliza"];
-  function keepCaseFields(f, fields) {
+  function keepCaseFields(f, fields, fill, productKeys) {
     var out = Object.assign({}, fields);
-    CASE_KEYS.forEach(function (k) { if (k in out && val((f || {})[k])) { delete out[k]; } });
+    f = f || {};
+    var otra = val(out.compania) && val(f.compania) && nameWords(out.compania).join(" ") !== nameWords(f.compania).join(" ");
+    CASE_KEYS.forEach(function (k) { if (k in out && (val(f[k]) || (fill && fill.indexOf(k) < 0))) { delete out[k]; } });
+    if (otra) { (productKeys || []).forEach(function (k) { delete out[k]; }); }
     return out;
   }
 
@@ -2507,7 +2535,7 @@
     changeSheet: changeSheet,
     reportLines: reportLines,
     docConflicts: docConflicts, isOtherClient: isOtherClient, keepOtherClient: keepOtherClient, keepCaseFields: keepCaseFields, rereadEntry: rereadEntry,
-    fileLine: fileLine, swapLine: swapLine, dropDocValues: dropDocValues, lineIdentity: lineIdentity,
+    fileLine: fileLine, homeLine: homeLine, CASE_KEYS: CASE_KEYS, swapLine: swapLine, dropDocValues: dropDocValues, lineIdentity: lineIdentity,
     tablaAjena: tablaAjena,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,

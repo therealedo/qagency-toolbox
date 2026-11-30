@@ -2947,3 +2947,46 @@ test("lineIdentity: un documento de otra línea se compara con lo que tiene esa 
   /* otro cliente sigue contando */
   assert.equal(N.docConflicts(N.lineIdentity({ nombres: "ANA", apellidos: "RUIZ" }, null), "oc", oc).length, 1);
 });
+
+test("rereadEntry: volver a leer sigue en la pestaña en que se usó y sigue apartado si era de otro cliente", () => {
+  const otro = "otro cliente (ROSA PEREZ, el caso es de BEATRIZ DIAZ)";
+  const e = N.rereadEntry({ name: "p.pdf", file: {}, lineFor: "supp", dropLine: "oc", held: [otro, "otra compañía (A, el caso es de B)"] });
+  assert.deepEqual(e, { name: "p.pdf", status: "reading", applied: 0, file: {}, lineFor: "supp", dropLine: "oc", held: [otro] });
+  /* «Usar igual» se vuelve a pedir: el texto corregido se revisa otra vez */
+  assert.equal(N.rereadEntry({ name: "p.pdf", held: ["otra compañía (A, el caso es de B)"] }).held, undefined);
+  assert.equal(N.rereadEntry({ name: "p.pdf", force: true, held: [otro] }).held, undefined);
+});
+
+test("homeLine y fileLine: el consentimiento es de Obamacare aunque se suelte en otra pestaña", () => {
+  assert.equal(N.homeLine({ type: "consent", line: "" }), "oc");
+  assert.equal(N.homeLine({ type: "pay", line: "" }), "");
+  assert.equal(N.fileLine({ res: { type: "consent", line: "" }, lineFor: "supp" }), "oc");
+  const consent = { name: "c.pdf", file: {}, res: { type: "consent", line: "", net: "consent" } };
+  assert.deepEqual(N.savableFiles([consent], "consent", "oc"), [consent]);
+});
+
+test("keepCaseFields: «Usar igual» llena solo lo que el caso no tenía al usarlo, y con otra compañía no cambia el producto", () => {
+  const doc = { nombres: "ROSA", apellidos: "DIAZ", compania: "OSCAR", plan: "Silver", prima: "$1.00", telCompania: "800", soaFecha: "01/02/2027" };
+  /* el caso tenía nombre al usarlo: aunque después se vacíe, el documento no lo pone */
+  assert.deepEqual(N.keepCaseFields({}, doc, ["compania"], ["compania", "plan", "prima", "telCompania"]), { compania: "OSCAR", plan: "Silver", prima: "$1.00", telCompania: "800", soaFecha: "01/02/2027" });
+  /* otra compañía en el caso: el plan, la prima y el teléfono tampoco */
+  assert.deepEqual(N.keepCaseFields({ compania: "AMBETTER" }, doc, ["nombres", "apellidos"], ["compania", "plan", "prima", "telCompania"]), { nombres: "ROSA", apellidos: "DIAZ", soaFecha: "01/02/2027" });
+  /* la misma compañía: el producto sí */
+  assert.deepEqual(N.keepCaseFields({ compania: "OSCAR" }, doc, [], ["compania", "plan", "prima", "telCompania"]), { plan: "Silver", prima: "$1.00", telCompania: "800", soaFecha: "01/02/2027" });
+});
+
+test("docConflicts: con el mismo apellido, alguien de un documento ya usado del caso no es otro cliente", () => {
+  /* el caso está a nombre de LUIS; el App Summary es de su esposa ANA, y su recibo y su carta también */
+  const caso = { nombres: "LUIS", apellidos: "TORRES", personas: [{ titular: true }], conocidos: ["ANA TORRES", "SOFIA TORRES"] };
+  assert.deepEqual(N.docConflicts(caso, "oc", { line: "", type: "pay", fields: { nombres: "ANA", apellidos: "TORRES" } }), []);
+  assert.deepEqual(N.docConflicts(caso, "oc", { line: "oc", type: "oc_elig", fields: { nombres: "ANA", apellidos: "TORRES" } }), []);
+  assert.equal(N.docConflicts(caso, "oc", { line: "oc", type: "oc_elig", fields: { nombres: "MARTA", apellidos: "TORRES" } }).length, 1);
+});
+
+test("docConflicts: un nombre que solo se parece por una letra, con otro DOB, es otra persona", () => {
+  const caso = { nombres: "ANDRES", apellidos: "DIAZ", personas: [{ titular: true, dob: "03/14/1988" }] };
+  assert.equal(N.docConflicts(caso, "oc", { line: "oc", type: "oc_app", fields: { nombres: "ANDREA", apellidos: "DIAZ", dob: "02/02/2001" } }).length, 1);
+  /* sin DOB, o con el mismo, se toma por un error de tecleo */
+  assert.deepEqual(N.docConflicts(caso, "oc", { line: "oc", type: "oc_app", fields: { nombres: "ANDREA", apellidos: "DIAZ" } }), []);
+  assert.deepEqual(N.docConflicts(caso, "oc", { line: "oc", type: "oc_app", fields: { nombres: "ANDRSE", apellidos: "DIAZ", dob: "03/14/1988" } }), []);
+});
