@@ -256,7 +256,7 @@ const VIEJA = "AAAAAA-111111-AAAAAA";
 const NUEVA = "BBBBBB-222222-BBBBBB";
 const OTRA = "CCCCCC-333333-CCCCCC";
 
-function pasar({ args = [], actual = VIEJA, cuentas = [NUEVA], cerradas = [], falla = false, alertas = {} }) {
+function pasar({ args = [], actual = VIEJA, cuentas = [NUEVA], cerradas = [], falla = false, noCambia = false, sinAlerta = false, alertas = {}, cola = "" }) {
   const parse = script.slice(script.indexOf("NUEVOS=0\n"), script.indexOf("\nDOCUSEAL_VERSION="));
   const alerta = script.slice(script.indexOf("# --- alerta ---"), script.indexOf("# --- fin alerta ---"));
   const paso = script.slice(script.indexOf("# --- facturacion ---"), script.indexOf("# --- fin facturacion ---"));
@@ -270,13 +270,14 @@ function pasar({ args = [], actual = VIEJA, cuentas = [NUEVA], cerradas = [], fa
     "    'billing projects describe') case \"$*\" in *billingEnabled*) [ -n \"$ACTUAL_FAKE\" ] && echo True || echo False ;; *) [ -z \"$ACTUAL_FAKE\" ] || echo \"billingAccounts/$ACTUAL_FAKE\" ;; esac ;;\n" +
     "    'billing accounts list') for c in " + cuentas.join(" ") + "; do echo \"billingAccounts/$c\"; done ;;\n" +
     "    'billing accounts describe') case ' " + cerradas.join(" ") + " ' in *\" $4 \"*) echo False ;; *) echo True ;; esac ;;\n" +
-    "    'billing projects link') " + (falla ? "echo 'PERMISSION_DENIED' >&2; return 1" : "ACTUAL_FAKE=\"${5#--billing-account=}\"") + " ;;\n" +
-    "    'billing budgets list') case \"$4\" in " + Object.keys(alertas).map((k) => "'--billing-account=" + k + "') echo '" + alertas[k] + "' ;; ").join("") + "*) ;; esac ;;\n" +
+    "    'billing projects link') " + (falla ? "echo 'PERMISSION_DENIED' >&2; return 1" : noCambia ? "return 0" : "ACTUAL_FAKE=\"${5#--billing-account=}\"") + " ;;\n" +
+    "    'billing budgets list') " + (sinAlerta ? "echo 'PERMISSION_DENIED' >&2; return 1" : "case \"$4\" in " + Object.keys(alertas).map((k) => "'--billing-account=" + k + "') echo '" + alertas[k] + "' ;; ").join("") + "*) ;; esac") + " ;;\n" +
+    "    'billing budgets create') " + (sinAlerta ? "echo 'PERMISSION_DENIED: billing.budgets.create' >&2; return 1" : ":") + " ;;\n" +
     "    *) ;;\n" +
     "  esac\n" +
     "}\n";
   try {
-    const r = spawnSync("bash", ["-c", "set -euo pipefail\n" + parse + "PROJECT=p-firmas\n" + fakes + alerta + paso + "echo SIGUIO", "x"].concat(args), { encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", "set -euo pipefail\n" + parse + "PROJECT=p-firmas\n" + fakes + alerta + paso + (cola || "echo SIGUIO"), "x"].concat(args), { encoding: "utf8" });
     const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
     return { status: r.status, out: r.stdout + r.stderr, calls };
   } finally {
@@ -300,19 +301,30 @@ test("--pasar-facturacion pasa el proyecto a la única otra cuenta abierta y le 
   assert.ok(!r.calls.some((c) => /unlink|disable/.test(c)), r.calls.join("\n"));
 });
 
-test("--pasar-facturacion no cambia nada si no hay a qué cuenta pasarlo, o si hay más de una", { skip: !hasBash && "no bash" }, function () {
-  /* the user sees only the account that pays today */
-  let r = pasar({ args: ["--pasar-facturacion"], cuentas: [VIEJA] });
+test("--pasar-facturacion sin --cuenta solo sigue si el usuario ve una sola cuenta abierta", { skip: !hasBash && "no bash" }, function () {
+  /* no open account at all */
+  let r = pasar({ args: ["--pasar-facturacion"], cuentas: [] });
   assert.equal(r.status, 1, r.out);
-  assert.match(r.out, /No hay otra cuenta de facturacion abierta/);
+  assert.match(r.out, /no tiene ninguna cuenta de facturacion abierta; no se cambio nada/);
   assert.deepEqual(linked(r.calls), []);
-  /* two candidates: it names them and waits for --cuenta */
+  /* more than one: it names them all, marks the one that pays today, and waits for --cuenta */
   r = pasar({ args: ["--pasar-facturacion"], cuentas: [VIEJA, NUEVA, OTRA] });
   assert.equal(r.status, 1, r.out);
-  assert.ok(r.out.includes("bash crear-servidor.sh --pasar-facturacion --cuenta " + NUEVA), r.out);
-  assert.ok(r.out.includes("bash crear-servidor.sh --pasar-facturacion --cuenta " + OTRA), r.out);
-  assert.ok(!r.out.includes("--cuenta " + VIEJA), r.out);
+  assert.ok(r.out.includes("bash crear-servidor.sh --pasar-facturacion --cuenta " + NUEVA + "\n"), r.out);
+  assert.ok(r.out.includes("bash crear-servidor.sh --pasar-facturacion --cuenta " + OTRA + "\n"), r.out);
+  assert.ok(r.out.includes("--cuenta " + VIEJA + "   (la que paga hoy)"), r.out);
   assert.deepEqual(linked(r.calls), []);
+  /* the run after the move, by someone who sees the old and the new account: it never moves it back */
+  r = pasar({ args: ["--pasar-facturacion"], actual: NUEVA, cuentas: [VIEJA, NUEVA] });
+  assert.equal(r.status, 1, r.out);
+  assert.deepEqual(linked(r.calls), []);
+  assert.deepEqual(budgets(r.calls), []);
+  /* the only account the user sees already pays: nothing moves, the alert is made if missing */
+  r = pasar({ args: ["--pasar-facturacion"], actual: VIEJA, cuentas: [VIEJA] });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(r.out.includes("El proyecto ya lo paga la cuenta " + VIEJA + "; no se cambio quien paga."), r.out);
+  assert.deepEqual(linked(r.calls), []);
+  assert.equal(budgets(r.calls).length, 1);
   /* with --cuenta it goes to that one */
   r = pasar({ args: ["--pasar-facturacion", "--cuenta", OTRA.toLowerCase()], cuentas: [VIEJA, NUEVA, OTRA] });
   assert.equal(r.status, 0, r.out);
@@ -336,11 +348,39 @@ test("--pasar-facturacion: si Google no deja cambiar la cuenta, lo dice y no sig
 });
 
 test("--pasar-facturacion se puede correr otra vez: no cambia la cuenta ni repite la alerta", { skip: !hasBash && "no bash" }, function () {
-  const r = pasar({ args: ["--pasar-facturacion", "--cuenta", NUEVA], actual: NUEVA, cuentas: [NUEVA], alertas: { [NUEVA]: "Firmas QAgency" } });
-  assert.equal(r.status, 0, r.out);
-  assert.ok(r.out.includes("El proyecto ya lo paga la cuenta " + NUEVA), r.out);
-  assert.deepEqual(linked(r.calls), []);
+  /* the guide's exact line again, and the same with --cuenta */
+  for (const args of [["--pasar-facturacion"], ["--pasar-facturacion", "--cuenta", NUEVA]]) {
+    const r = pasar({ args, actual: NUEVA, cuentas: [NUEVA], alertas: { [NUEVA]: "Firmas QAgency" } });
+    assert.equal(r.status, 0, r.out);
+    assert.ok(r.out.includes("El proyecto ya lo paga la cuenta " + NUEVA), r.out);
+    assert.deepEqual(linked(r.calls), []);
+    assert.deepEqual(budgets(r.calls), []);
+  }
+});
+
+test("--pasar-facturacion: si Google no muestra la cuenta nueva después de cambiarla, no sigue", { skip: !hasBash && "no bash" }, function () {
+  const r = pasar({ args: ["--pasar-facturacion"], noCambia: true });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /Google no muestra el proyecto pagado por la cuenta BBBBBB-222222-BBBBBB/);
   assert.deepEqual(budgets(r.calls), []);
+});
+
+test("--pasar-facturacion: si la alerta falla después del cambio, dice que ya paga la agencia y cómo terminar", { skip: !hasBash && "no bash" }, function () {
+  const r = pasar({ args: ["--pasar-facturacion"], sinAlerta: true });
+  assert.equal(r.status, 1, r.out);
+  assert.equal(linked(r.calls).length, 1);
+  assert.ok(r.out.includes("La cuenta " + NUEVA + " ya paga el proyecto p-firmas y el servidor sigue encendido"), r.out);
+  assert.match(r.out, /Corra la misma linea otra vez en unos minutos/);
+  assert.ok(!r.out.includes("Listo:"), r.out);
+});
+
+test("la alerta de gasto: quien no administra la cuenta de facturación recibe un aviso, y el resto del script sigue", { skip: !hasBash && "no bash" }, function () {
+  /* the normal path (IT setting the API key after the move) goes on to the key and the codes */
+  const r = pasar({ sinAlerta: true, actual: NUEVA, cola: "alerta_de_gasto || true\necho SIGUE_A_LA_CLAVE" });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /No se pudo crear la alerta de gasto en la cuenta de facturacion BBBBBB-222222-BBBBBB/);
+  assert.match(r.out, /SIGUE_A_LA_CLAVE/);
+  assert.ok(script.includes("\nalerta_de_gasto || true\n"));
 });
 
 test("--pasar-facturacion va solo (o con --cuenta), y --cuenta es un número de cuenta de facturación", { skip: !hasBash && "no bash" }, function () {
@@ -367,8 +407,8 @@ test("--pasar-facturacion va solo (o con --cuenta), y --cuenta es un número de 
 test("la alerta de gasto se hace con el mismo paso al crear el servidor y al pasarlo, y el paso va antes de tocar la máquina", function () {
   /* one definition, used by both paths */
   assert.equal(script.split("budgets create").length, 2);
-  assert.equal(script.split("\n  alerta_de_gasto\n").length, 2);
-  assert.ok(script.includes("\nalerta_de_gasto\n"));
+  assert.equal(script.split("&& alerta_de_gasto; }").length, 2);
+  assert.equal(script.split("\nalerta_de_gasto || true\n").length, 2);
   /* the hand-over runs right after the project is known, before the billing check and anything else */
   assert.ok(script.indexOf("# --- facturacion ---") > script.indexOf('PROJECT="$(gcloud config get-value project'));
   assert.ok(script.indexOf("# --- fin facturacion ---") < script.indexOf("no tiene la facturacion activa"));

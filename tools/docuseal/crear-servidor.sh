@@ -84,15 +84,23 @@ fi
 
 # --- alerta ---
 # Alerta de presupuesto (avisa por correo al 50%, 90% y 100% de 20 USD), en la
-# cuenta de facturacion que paga el proyecto. No la repite si ya esta.
+# cuenta de facturacion que paga el proyecto. No la repite si ya esta. Si no
+# la puede crear (hace falta administrar esa cuenta de facturacion), lo dice y
+# devuelve 1.
 alerta_de_gasto() {
-  local billing
+  local billing lista
   billing="$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)')"
   billing="${billing#billingAccounts/}"
-  if ! gcloud billing budgets list --billing-account="$billing" --format='value(displayName)' 2>/dev/null | grep -qx "Firmas QAgency"; then
-    gcloud billing budgets create --billing-account="$billing" --display-name="Firmas QAgency" \
-      --budget-amount=20USD --filter-projects="projects/$PROJECT" \
-      --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0
+  if lista="$(gcloud billing budgets list --billing-account="$billing" --format='value(displayName)' 2>/dev/null)" \
+    && grep -qx "Firmas QAgency" <<<"$lista"; then
+    return 0
+  fi
+  if ! gcloud billing budgets create --billing-account="$billing" --display-name="Firmas QAgency" \
+    --budget-amount=20USD --filter-projects="projects/$PROJECT" \
+    --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0; then
+    echo "No se pudo crear la alerta de gasto en la cuenta de facturacion $billing: la crea quien"
+    echo "administra esa cuenta (Facturacion > Presupuestos y alertas: Firmas QAgency, 20 USD, este proyecto)."
+    return 1
   fi
 }
 # --- fin alerta ---
@@ -105,18 +113,23 @@ if [ "$PASAR" = 1 ]; then
   ACTUAL="$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)')"
   ACTUAL="${ACTUAL#billingAccounts/}"
   if [ -z "$CUENTA" ]; then
-    OTRAS="$(gcloud billing accounts list --filter=open=true --format='value(name)' | sed 's#^billingAccounts/##' | awk -v a="$ACTUAL" 'NF && $0 != a')"
-    if [ -z "$OTRAS" ]; then
-      echo "No hay otra cuenta de facturacion abierta que este usuario pueda usar."
+    # Sin --cuenta, solo sigue si este usuario ve una sola cuenta abierta: la
+    # de la agencia. Con mas de una no elige; asi correrlo otra vez no mueve nada.
+    CUENTAS="$(gcloud billing accounts list --filter=open=true --format='value(name)' | tr -d '\r' | sed 's#^billingAccounts/##' | awk 'NF' | sort -u)"
+    if [ -z "$CUENTAS" ]; then
+      echo "Este usuario no tiene ninguna cuenta de facturacion abierta; no se cambio nada."
       echo "Abra Cloud Shell con la cuenta de Google de la agencia, la que creo su cuenta de facturacion."
       exit 1
     fi
-    if [ "$(printf '%s\n' "$OTRAS" | wc -l)" -gt 1 ]; then
-      echo "Hay mas de una cuenta de facturacion. Corra la linea de la cuenta de la agencia:"
-      printf '%s\n' "$OTRAS" | while read -r c; do echo "  bash crear-servidor.sh --pasar-facturacion --cuenta $c"; done
+    if [ "$(printf '%s\n' "$CUENTAS" | wc -l)" -gt 1 ]; then
+      echo "Este usuario ve mas de una cuenta de facturacion; no se cambio nada. Corra la linea de la cuenta de la agencia:"
+      printf '%s\n' "$CUENTAS" | while read -r c; do
+        if [ "$c" = "$ACTUAL" ]; then echo "  bash crear-servidor.sh --pasar-facturacion --cuenta $c   (la que paga hoy)"
+        else echo "  bash crear-servidor.sh --pasar-facturacion --cuenta $c"; fi
+      done
       exit 1
     fi
-    CUENTA="$OTRAS"
+    CUENTA="$CUENTAS"
     if ! [[ "$CUENTA" =~ ^[0-9A-Z]{6}-[0-9A-Z]{6}-[0-9A-Z]{6}$ ]]; then
       echo "Google devolvio una cuenta que no se entiende ($CUENTA); no se cambio nada."
       exit 1
@@ -128,7 +141,8 @@ if [ "$PASAR" = 1 ]; then
     exit 1
   fi
   if [ "$CUENTA" = "$ACTUAL" ]; then
-    echo "El proyecto ya lo paga la cuenta $CUENTA."
+    echo "El proyecto ya lo paga la cuenta $CUENTA; no se cambio quien paga."
+    echo "(Si la cuenta de la agencia es otra, corra esto con la cuenta de Google de la agencia.)"
   else
     echo "Proyecto $PROJECT: lo pasa a pagar la cuenta $CUENTA (antes: ${ACTUAL:-ninguna}). El servidor sigue encendido."
     if ! gcloud billing projects link "$PROJECT" --billing-account="$CUENTA"; then
@@ -136,7 +150,7 @@ if [ "$PASAR" = 1 ]; then
       echo "Google no dejo cambiar la cuenta de facturacion; el proyecto y el servidor siguen igual."
       echo "Esta cuenta de Google tiene que ser Propietario del proyecto (con la invitacion aceptada)"
       echo "y administrar la cuenta $CUENTA. Si el error pide permiso sobre la cuenta anterior: la agencia"
-      echo "le da al administrador actual el rol \"Usuario de la cuenta de facturacion\" en la $CUENTA,"
+      echo "le da al administrador actual el rol \"Administrador de la cuenta de facturacion\" en la $CUENTA,"
       echo "y el administrador actual corre:"
       echo "  bash crear-servidor.sh --pasar-facturacion --cuenta $CUENTA"
       exit 1
@@ -147,8 +161,13 @@ if [ "$PASAR" = 1 ]; then
     echo "Google no muestra el proyecto pagado por la cuenta $CUENTA. Revise en Facturacion > Mis proyectos."
     exit 1
   fi
-  gcloud services enable billingbudgets.googleapis.com
-  alerta_de_gasto
+  if ! { gcloud services enable billingbudgets.googleapis.com && alerta_de_gasto; }; then
+    echo
+    echo "La cuenta $CUENTA ya paga el proyecto $PROJECT y el servidor sigue encendido, pero falta"
+    echo "la alerta de gasto. Corra la misma linea otra vez en unos minutos, con la cuenta de Google"
+    echo "de la agencia; no cambia nada mas."
+    exit 1
+  fi
   echo
   echo "Listo: la cuenta $CUENTA paga el proyecto $PROJECT, con la alerta de gasto de 20 USD"
   echo "(avisa por correo al 50%, 90% y 100%). El servidor no se toco."
@@ -370,7 +389,9 @@ fi
 gcloud compute disks add-resource-policies "$NAME" --zone="$ZONE" \
   --resource-policies="$NAME-diario" 2>/dev/null || true
 
-alerta_de_gasto
+# Quien no administra la cuenta de facturacion (TI, despues del traspaso) sigue
+# igual hasta la clave y los codigos; el aviso ya lo dio alerta_de_gasto.
+alerta_de_gasto || true
 
 if [ "$NUEVA" = 1 ]; then
   echo
