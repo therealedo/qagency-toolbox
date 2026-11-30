@@ -349,8 +349,8 @@
           ] }
       ],
       network: [
-        { k: "appsummary", label: "App Summary", file: "OC_App Summary", date: "plan" },
-        { k: "eligibility", label: "Eligibility Letter", file: "OC_EligibilityNotice", date: "plan" },
+        { k: "appsummary", label: "App Summary", file: "OC_App Summary", date: "app" },
+        { k: "eligibility", label: "Eligibility Letter", file: "OC_EligibilityNotice", date: "elig" },
         { k: "plans", label: "My Plans & Programs", file: "OC_My Plans & Programs {carrier}", date: "effective" },
         { k: "payment", label: "Pago", file: "Payment Confirmation - OC_{carrier}", date: "payment" },
         { k: "consent", label: "Consent", file: "OC_Consent {carrier}", date: "note" },

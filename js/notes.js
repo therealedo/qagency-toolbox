@@ -2150,15 +2150,17 @@
     var base = U.parseDate(d.fecha) || U.today();
     var dates = {
       note: base,
+      /* el App Summary y la carta de elegibilidad llevan el mes en que se
+         hicieron: el que dice el documento y, si no lo dice, el de la nota */
+      app: U.parseDate(d.fechaApp) || base,
+      elig: U.parseDate(d.fechaElig) || base,
       effective: U.parseDate(d.efectiva) || base,
       soa: U.parseDate(d.soaFecha) || base,
       payment: U.parseDate(d.pagoFecha) || base,
       termination: U.parseDate(d.fechaTermino) || base
     };
-    /* año del plan: el del campo, si no el de la cobertura y si no el de la nota */
-    var planYear = /^\d{4}$/.test(val(d.anio)) ? val(d.anio) : dates.effective.split("/")[2];
     return networkOf(d).map(function (n) {
-      var when = n.date === "plan" ? planYear : U.yearMonth(dates[n.date] || base);
+      var when = U.yearMonth(dates[n.date] || base);
       var name = who + (n.k === "plans" ? groupNames : "") + " - " + n.file.replace("{carrier}", carrier).replace("{product}", product) + " " + when + (n.suffix || "");
       return { k: n.k, label: n.label, name: U.stripAccents(name).replace(/[\\/:*?"<>|]/g, "") };
     });
@@ -2195,6 +2197,26 @@
       if (fn) { out.push(fn); }
     });
     return out.length ? "_" + out.join("_") : "";
+  }
+
+  /* Los nombres con que se guardan los archivos de una clase (k). El App
+     Summary y la carta de elegibilidad, cada uno con su propia fecha (la que
+     dice ese documento o, si no la dice, la de la nota), aunque haya dos en
+     la nota; dos con el mismo nombre llevan " (2)", " (3)"… */
+  var OWN_DATE = { appsummary: "fechaApp", eligibility: "fechaElig" };
+  function saveNames(d, k, files) {
+    var seen = {};
+    return (files || []).map(function (f) {
+      var field = OWN_DATE[k], dd = d;
+      if (field) {
+        dd = Object.assign({}, d);
+        dd[field] = (f && f.res && f.res.fields && f.res.fields[field]) || "";
+      }
+      var hit = buildFileNames(dd).filter(function (x) { return x.k === k; })[0];
+      var name = hit ? hit.name : "";
+      seen[name] = (seen[name] || 0) + 1;
+      return seen[name] > 1 ? name + " (" + seen[name] + ")" : name;
+    });
   }
 
   /* ------------------------------------------------------------- avisos -- */
@@ -2605,7 +2627,7 @@
     tablaAjena: tablaAjena,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,
-    buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, warnings: warnings, cambios: cambios,
+    buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, saveNames: saveNames, warnings: warnings, cambios: cambios,
     autoTaskId: autoTaskId, taskById: taskById, outcomeOf: outcomeOf, lineOf: lineOf, gestionOf: gestionOf,
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,

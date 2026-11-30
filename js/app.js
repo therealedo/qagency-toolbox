@@ -1382,12 +1382,12 @@
       });
   }
   function saveToNetwork(keys, btn) {
-    var names = {};
-    N.buildFileNames(data()).forEach(function (f) { names[f.k] = f.name; });
     var jobs = [];
     keys.forEach(function (k) {
-      savableFiles(k).forEach(function (f, i) {
-        jobs.push({ k: k, file: f.file, name: N.safeFileName(names[k] + (i ? " (" + (i + 1) + ")" : "")) + fileExt(f.name) });
+      /* cada App Summary y carta de elegibilidad con su propia fecha */
+      var list = savableFiles(k), names = N.saveNames(data(), k, list);
+      list.forEach(function (f, i) {
+        jobs.push({ k: k, file: f.file, name: N.safeFileName(names[i]) + fileExt(f.name) });
       });
     });
     if (!jobs.length) { return; }
