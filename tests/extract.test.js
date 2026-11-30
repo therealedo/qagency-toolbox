@@ -1152,3 +1152,9 @@ test("Supp Allstate: el titular de la tabla es quien está escrito en su fila", 
   const doc = fixture("Supp App Allstate Accident Dependent").replace("Mena Duarte, Julio        M", "Mena Duarte, Julio A.     M");
   assert.equal(X.extract(doc, "x.pdf", "supp").fields.personas[0].nombre, "JULIO A MENA DUARTE");
 });
+
+test("Comprobante de pago: la compañía solo se busca en la lista de la línea", () => {
+  const text = fs.readFileSync(path.join(__dirname, "fixtures", "Payment Receipt.txt"), "utf8");
+  assert.equal(X.extract(text, "Payment Receipt.pdf", "supp").fields.compania, undefined);
+  assert.equal(X.extract(text, "Payment Receipt.pdf", "oc").fields.compania, "AMBETTER");
+});

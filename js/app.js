@@ -3169,17 +3169,21 @@
   var quietos = [];
   function useFile(entry) {
     if (quietos.indexOf(entry) >= 0) { return; }
+    var before = entry.held;
     delete entry.held; delete entry.pushes;
     entry.applied = 0;
     if (!entry.res) { return; }
     /* un documento sin línea propia (un recibo de pago) se lee para la
        línea en la que está la nota */
     if (!entry.res.line && entry.text != null && entry.readFor !== S.line) { readEntry(entry); }
-    var why = entry.force ? [] : N.docConflicts(caseIdentity(), S.line, entry.res);
+    /* el de otro cliente sigue apartado si el caso se quedó sin nombre con
+       qué compararlo: no pasa a ser el caso sin «Usar igual» */
+    var who = caseIdentity();
+    var why = entry.force ? [] : N.keepOtherClient(before, N.docConflicts(who, S.line, entry.res, entry.carrier), who);
     if (why.length) { entry.held = why; return; }
     if (!entry.seq) { entry.seq = ++S.seq; }
     var lineBefore = S.line, outcomeBefore = S.outcome, gestionBefore = S.f.gestion;
-    entry.applied = applyExtraction(entry.res);
+    entry.applied = applyExtraction(entry.res, !!entry.force);
     /* el documento cambió el resultado: se guarda a qué volver */
     var pushed = pushedOutcome(entry);
     if (pushed && S.outcome === pushed) {
@@ -3202,6 +3206,10 @@
   function readEntry(entry) {
     entry.res = X.extract(entry.text, entry.name, S.line, entry.words ? { words: entry.words } : null);
     entry.readFor = S.line;
+    /* la compañía de un recibo se busca en la lista de la línea: releído para
+       otra, puede no encontrarla, y se recuerda la de antes */
+    var c = entry.res.type === "pay" && entry.res.fields && entry.res.fields.compania;
+    if (c) { entry.carrier = c; }
   }
 
   /* Quitar un documento deshace lo que llenó: se vacía lo que vino de
@@ -3272,8 +3280,8 @@
     if (pushed) { back(pushed); }
     S.reapplying = true;
     /* en el orden en que se usaron («Usar igual» usa uno más tarde) */
-    S.files.slice().sort(function (a, b) { return (a.seq || 1e9) - (b.seq || 1e9); }).forEach(function (f) { useFile(f); });
-    S.reapplying = false;
+    try { S.files.slice().sort(function (a, b) { return (a.seq || 1e9) - (b.seq || 1e9); }).forEach(function (f) { useFile(f); }); }
+    finally { S.reapplying = false; }
     /* también si al volver a usarlos el que lo ponía quedó apartado */
     if (S.outcome === "cancelada" || S.outcome === "pendiente") { back(S.outcome); }
     if (!S.files.some(pushes)) { S.outcomeBase = null; }
@@ -3288,7 +3296,9 @@
     defaultPeople(); renderLists(); renderFiles(); renderPicker(); syncInputs(); renderNetwork(); refresh();
   }
 
-  function applyExtraction(res) {
+  /* keepCase: un documento usado con «Usar igual» no cambia el cliente, la
+     compañía ni los números del caso (solo los llena si faltan) */
+  function applyExtraction(res, keepCase) {
     var lineBefore = S.line, carrierBefore = S.f.compania;
     /* solo se cambia de línea si el documento realmente aportó datos */
     if (res.line && res.line !== S.line && res.count > 0) { switchLine(res.line); }
@@ -3328,6 +3338,7 @@
       ["compania", "plan", "prima"].forEach(function (k) { if (one[k]) { fields[k] = one[k]; } });
       delete special.planes;
     }
+    if (keepCase) { fields = N.keepCaseFields(S.f, fields); }
     Object.keys(fields).forEach(function (k) {
       var v = fields[k];
       if (isMoney(k)) { v = U.parseMoney(v); }
@@ -3570,7 +3581,18 @@
     /* el reporte del día va a su franja; lo demás es del caso en el que se
        soltó (Nueva nota empieza otra lista) */
     var nota = S.files;
-    takeReport(all, handles).then(function (files) { if (files.length && S.files === nota) { readCaseFiles(files); } });
+    takeReport(all, handles).then(function (files) {
+      if (!files.length) { return; }
+      if (S.files === nota) { readCaseFiles(files); } else { avisoCancelada(nota); }
+    });
+  }
+  /* Nueva nota mientras se leían (o se revisaba si un PDF es el reporte del
+     día) los documentos de la anterior: se avisa una vez por nota */
+  var avisada = null;
+  function avisoCancelada(nota) {
+    if (avisada === nota) { return; }
+    avisada = nota;
+    toast("Se canceló la lectura en curso: esos documentos no entran en la nota nueva.");
   }
   function readCaseFiles(files) {
     if (currentView !== "nota") { setView("nota"); }
@@ -4588,7 +4610,7 @@
     /* nueva nota */
     $("btnNew").addEventListener("click", function () {
       if (hasClientData() && S.dirty && !window.confirm("La nota actual no se ha copiado. ¿Empezar una nueva?")) { return; }
-      var leyendo = S.files.some(function (f) { return f.status === "reading"; });
+      var antes = S.files, leyendo = antes.some(function (f) { return f.status === "reading"; });
       S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.horaFrom = ""; S.chosen = {}; S.outcomeBase = null; S.lineBase = "";
       $("taskId").dataset.line = "";
       S.edited = freshEdited(); S.dirty = false;
@@ -4598,7 +4620,7 @@
       autoOpenNext = true;
       renderFiles(); renderPicker(); syncInputs(); refresh();
       showStart(true);
-      if (leyendo) { toast("Se canceló la lectura en curso: esos documentos no entran en la nota nueva."); }
+      if (leyendo) { avisoCancelada(antes); }
     });
 
     /* pantalla de inicio: la línea elegida o los documentos abren la nota */
@@ -4659,7 +4681,12 @@
         var gone = S.files[+b.dataset.remove];
         removeFile(gone);
         afterFilesChanged();
-        toast("Se quitó " + gone.name + " y lo que había llenado.");
+        /* el de otro cliente no pasó a ser el caso: se dice qué hacer si sí lo es */
+        var otros = U.collapse(S.f.nombres) && U.collapse(S.f.apellidos) ? [] :
+          S.files.filter(function (x) { return x.held && x.held.some(N.isOtherClient); });
+        toast("Se quitó " + gone.name + " y lo que había llenado." + (otros.length === 1
+          ? " " + otros[0].name + " sigue apartado por ser de otro cliente: si es el del caso, pulsa «Usar igual»."
+          : otros.length ? " " + otros.length + " documentos siguen apartados por ser de otro cliente: si uno es el del caso, pulsa «Usar igual»." : ""), otros.length ? 7000 : 0);
       }
       if (b.dataset.force != null) {
         var f = S.files[+b.dataset.force];
@@ -4676,16 +4703,22 @@
       var text = $("pasteText").value;
       if (text.replace(/\s/g, "").length < 40) { toast("Pega primero el texto del documento."); return; }
       if (starting) { showStart(false); }
-      var entry = { name: pasteSource ? pasteSource.name : "Texto pegado", status: "reading", applied: 0 };
+      /* sigue siendo el mismo archivo: se guarda en el Network */
+      var entry = N.rereadEntry(pasteSource);
       /* el texto pegado reemplaza al archivo: primero se deshace lo que llenó.
          Volver a leer no libera a un apartado (sin el documento, el de otro
          cliente pasaría a ser el del caso): para eso están «Usar igual» y ✕ */
       quietos = pasteSource ? S.files.filter(function (f) { return f !== pasteSource && f.held; }) : [];
-      if (pasteSource) { removeFile(pasteSource); }
-      stampHora();
-      S.files.push(entry);
-      finishFile(entry, text);
-      quietos = [];
+      try {
+        if (pasteSource) { removeFile(pasteSource); }
+        stampHora();
+        S.files.push(entry);
+        finishFile(entry, text);
+      } catch (err) {
+        /* no se queda como si se siguiera leyendo */
+        if (entry.status === "reading") { entry.status = "error"; renderFiles(); }
+        throw err;
+      } finally { quietos = []; }
       $("dlgPaste").close();
       S.dirty = true;
       autoOpenNext = "docs";

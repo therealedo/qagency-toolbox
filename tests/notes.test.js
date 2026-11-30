@@ -2781,3 +2781,54 @@ test("docAgent: un documento del mismo cliente apartado por otro número sigue d
   anterior.held.unshift("otro cliente (ANA RUIZ, el caso es de BEATRIZ DIAZ)");
   assert.equal(N.docAgent([anterior]), null);
 });
+
+test("rereadEntry: volver a leer un archivo sigue pudiendo guardarse, con su OCR y su compañía", () => {
+  const src = { name: "a.pdf", file: {}, text: "texto", ocr: true, ocrPages: 2, ocrTotal: 3, carrier: "OSCAR", words: [1], force: true, seq: 4, held: ["x"] };
+  const e = N.rereadEntry(src);
+  assert.deepEqual(e, { name: "a.pdf", status: "reading", applied: 0, file: src.file, ocr: true, ocrPages: 2, ocrTotal: 3, carrier: "OSCAR" });
+  e.res = { net: "plans" };
+  assert.deepEqual(N.savableFiles([e], "plans"), [e]);
+  /* el texto pegado sin archivo sigue sin guardarse */
+  assert.deepEqual(N.rereadEntry(null), { name: "Texto pegado", status: "reading", applied: 0 });
+  assert.deepEqual(N.rereadEntry({ name: "b.txt", file: {} }), { name: "b.txt", status: "reading", applied: 0, file: {} });
+});
+
+test("keepOtherClient: quitar el documento del caso no libera a uno de otro cliente", () => {
+  const prev = ["otro cliente (JUAN PEREZ GIL, el caso es de BEATRIZ DIAZ)"];
+  const kept = ["otro cliente (JUAN PEREZ GIL, el caso era de BEATRIZ DIAZ)"];
+  const co = ["otra compañía (Humana, el caso es de UHC)"];
+  assert.deepEqual(N.keepOtherClient(prev, [], { nombres: "", apellidos: "" }), kept);
+  assert.deepEqual(N.keepOtherClient(prev, [], { nombres: "JUAN", apellidos: "" }), kept);
+  assert.deepEqual(N.keepOtherClient(prev, [], { nombres: "", apellidos: "DIAZ" }), kept);
+  /* con nombre y apellidos en el caso decide la comparación */
+  assert.deepEqual(N.keepOtherClient(prev, [], { nombres: "JUAN", apellidos: "PEREZ GIL" }), []);
+  assert.deepEqual(N.keepOtherClient(co, [], {}), []);
+  assert.deepEqual(N.keepOtherClient(undefined, [], {}), []);
+  assert.deepEqual(N.keepOtherClient(kept, [], {}), kept);
+  assert.deepEqual(N.keepOtherClient(prev, co, {}), co.concat(kept));
+  assert.deepEqual(N.keepOtherClient(prev, prev, {}), prev);
+  assert.equal(N.isOtherClient("otro cliente"), true);
+  assert.equal(N.isOtherClient("otra compañía (Humana, el caso es de UHC)"), false);
+  /* sigue sin dar el agente anterior */
+  assert.equal(N.docAgent([{ held: kept, res: { fields: { npn: "11111111" } } }]), null);
+});
+
+test("keepCaseFields: «Usar igual» no cambia el cliente, la compañía ni los números del caso", () => {
+  const doc = { nombres: "LUIS", apellidos: "PAZ", compania: "OSCAR", confirmacion: "C1", appId: "A1", poliza: "P1", prima: "$10.00" };
+  assert.deepEqual(N.keepCaseFields({ nombres: "ANA", apellidos: "RUIZ", compania: "AMBETTER", confirmacion: "C0", appId: "A0", poliza: "P0" }, doc), { prima: "$10.00" });
+  /* lo que el caso no tiene sí se llena */
+  assert.deepEqual(N.keepCaseFields({ nombres: "ANA", apellidos: "RUIZ", compania: "" }, doc), { compania: "OSCAR", confirmacion: "C1", appId: "A1", poliza: "P1", prima: "$10.00" });
+  assert.deepEqual(N.keepCaseFields({}, doc), doc);
+  assert.notEqual(N.keepCaseFields({}, doc), doc);
+});
+
+test("docConflicts: un recibo apartado recuerda la compañía con que se leyó", () => {
+  const caso = { compania: "DELTA DENTAL" };
+  const pay = { line: "", type: "pay", fields: {} };
+  assert.deepEqual(N.docConflicts(caso, "supp", pay, "AMBETTER"), ["otra compañía (AMBETTER, el caso es de DELTA DENTAL)"]);
+  assert.deepEqual(N.docConflicts(caso, "supp", pay), []);
+  /* lo que se lee ahora manda; y solo vale para recibos */
+  assert.deepEqual(N.docConflicts(caso, "supp", { line: "", type: "pay", fields: { compania: "DELTA DENTAL" } }, "AMBETTER"), []);
+  assert.deepEqual(N.docConflicts(caso, "supp", { line: "", type: "unknown", fields: {} }, "AMBETTER"), []);
+  assert.deepEqual(N.docConflicts({ compania: "AMBETTER" }, "oc", pay, "AMBETTER"), []);
+});

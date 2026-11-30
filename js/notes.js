@@ -1528,12 +1528,21 @@
   function savableFiles(files, k) {
     return (files || []).filter(function (f) { return !f.held && !!f.file && !!f.res && f.res.net === k; });
   }
+  /* Volver a leer un documento (el texto corregido en «Ver texto») hace otra
+     entrada: sigue siendo el mismo archivo, que se guarda en el Network, con
+     su aviso de OCR y la compañía con que se leyó un recibo. Las posiciones
+     de las palabras ya no sirven para el texto corregido. */
+  function rereadEntry(src) {
+    var e = { name: src ? src.name : "Texto pegado", status: "reading", applied: 0 };
+    ["file", "ocr", "ocrPages", "ocrTotal", "carrier"].forEach(function (k) { if (src && src[k] != null) { e[k] = src[k]; } });
+    return e;
+  }
   /* El agente que trae el último documento del cliente (el App Summary del
      proceso anterior). El de otro cliente no cuenta; uno apartado solo por
      otro número o compañía sí: es el del año pasado. */
   function docAgent(files) {
     for (var i = (files || []).length - 1; i >= 0; i--) {
-      var ajeno = (files[i].held || []).some(function (why) { return /^otro cliente/.test(why); });
+      var ajeno = (files[i].held || []).some(isOtherClient);
       var r = !ajeno && files[i].res, f = r && r.fields;
       if (f && (f.npn || f.agente)) { return { name: f.agente || "", npn: f.npn || "" }; }
     }
@@ -2269,9 +2278,13 @@
 
   var DOC_IDS = [["confirmacion", "otro App ID"], ["appId", "otro número de aplicación"], ["poliza", "otra póliza"]];
 
-  function docConflicts(f, line, res) {
+  /* seen: la compañía con que se leyó antes un recibo (que no tiene línea
+     propia). Releído para otra línea puede no encontrarla en su lista, y eso
+     no lo hace del caso. */
+  function docConflicts(f, line, res, seen) {
     var d = (res && res.fields) || {}, out = [];
     f = f || {};
+    if (res && res.type === "pay" && !val(d.compania) && val(seen)) { d = Object.assign({}, d, { compania: val(seen) }); }
     var apCase = nameWords(f.apellidos), apDoc = nameWords(d.apellidos);
     var other = apCase.length && apDoc.length ? disjoint(apCase, apDoc) : disjoint(nameWords(f.nombres), nameWords(d.nombres));
     /* My Plans & Programs de un titular que no aplica: trae solo su nombre de
@@ -2307,6 +2320,29 @@
         if (a && b && a !== b) { out.push(x[1] + " (" + val(d[x[0]]) + ", el caso tiene " + val(f[x[0]]) + ")"); }
       });
     }
+    return out;
+  }
+
+  function isOtherClient(why) { return /^otro cliente/.test(why); }
+
+  /* Un documento apartado por ser de otro cliente no pasa a ser el caso solo
+     porque el caso se quedó sin nombre con qué compararlo (se quitó el
+     documento que lo llenó): sigue apartado hasta «Usar igual». before: los
+     motivos que tenía; why: los de ahora. Devuelve los motivos. */
+  function keepOtherClient(before, why, f) {
+    var prev = (before || []).filter(isOtherClient)[0];
+    f = f || {};
+    if (!prev || why.some(isOtherClient) || (val(f.nombres) && val(f.apellidos))) { return why; }
+    return why.concat(prev.replace(/, el caso es de ([^)]*)\)$/, ", el caso era de $1)"));
+  }
+
+  /* «Usar igual» usa los datos del documento, pero no cambia el cliente, la
+     compañía ni los números que el caso ya tiene: los llena solo si faltan.
+     Así los demás documentos no se guardan con el nombre de otro. */
+  var CASE_KEYS = ["nombres", "apellidos", "compania", "confirmacion", "appId", "poliza"];
+  function keepCaseFields(f, fields) {
+    var out = Object.assign({}, fields);
+    CASE_KEYS.forEach(function (k) { if (k in out && val((f || {})[k])) { delete out[k]; } });
     return out;
   }
 
@@ -2378,7 +2414,7 @@
   var api = {
     changeSheet: changeSheet,
     reportLines: reportLines,
-    docConflicts: docConflicts,
+    docConflicts: docConflicts, isOtherClient: isOtherClient, keepOtherClient: keepOtherClient, keepCaseFields: keepCaseFields, rereadEntry: rereadEntry,
     tablaAjena: tablaAjena,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,
