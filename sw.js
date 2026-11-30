@@ -20,6 +20,7 @@ const SHELL = [
   "js/sheetpdf.js",
   "js/report.js",
   "js/extract.js",
+  "js/rename.js",
   "js/ocr.js",
   "js/app.js",
   "vendor/pdfjs/pdf.min.js",

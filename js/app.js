@@ -1340,6 +1340,7 @@
     each(box.querySelectorAll("[data-net-dir-line]"), function (d) {
       if (N.docKinds(d.dataset.netDirLine).some(function (x) { return netDirs[d.dataset.netDirLine + ":" + x.k]; })) { d.open = true; }
     });
+    renderRename();
     queueSettingsNav();
   }
   /* la carpeta de un archivo de la línea de ahora (o de la que se diga: un
@@ -1667,6 +1668,140 @@
       pickSobDir().catch(function (err) { if (!err || err.name !== "AbortError") { toast("No se pudo usar esa carpeta."); } });
     });
     $("sobDirClear").addEventListener("click", clearSobDir);
+  }
+
+  /* ------------------------------------------------ nombres de antes --
+     Los App Summary y las cartas de elegibilidad guardados con solo el año
+     del plan pasan a llevar el año y el mes en que se hicieron (QA.rename).
+     Se busca en las carpetas de OC (la de cada documento, la de la línea o
+     la general) o en otra que se elija, y se muestra el nombre nuevo de cada
+     uno antes de renombrar: solo se renombra lo marcado. */
+  var REN = { rows: null, dirs: [], busy: false };
+  function renameDirs() {
+    var out = [];
+    ["appsummary", "eligibility"].forEach(function (k) {
+      var d = N.netDirFor(netDirs, "oc", k).dir;
+      if (d && out.indexOf(d) < 0) { out.push(d); }
+    });
+    return out;
+  }
+  function renameSay(msg) { $("renameStatus").textContent = msg || ""; }
+  /* el aviso va dentro de Ajustes: el toast queda detrás del diálogo */
+  function renameProblem(e, what) {
+    if (e && e.name === "AbortError") { return; }
+    renameSay(e && e.needsClick
+      ? "Chrome necesita otro clic para pedir el permiso de la carpeta «" + e.dirName + "». Haz clic otra vez en " + what + "."
+      : "No hay permiso para cambiar los archivos de esa carpeta. Elígela otra vez en Ajustes.");
+  }
+  var REN_RESULT = {
+    ok: "Renombrado",
+    existe: "No se tocó: ya hay un archivo con el nombre nuevo",
+    falta: "Ya no está en la carpeta",
+    cambio: "No se tocó: cambió desde que se buscó. Busca otra vez"
+  };
+  /* lo que volver a intentar no arregla queda sin marcar */
+  function renameClosed(r) {
+    return r.estado === "ok" || r.estado === "existe" || r.estado === "falta" || r.estado === "cambio" ||
+      (r.estado === "error" && !!r.final);
+  }
+  function renameMarked() {
+    return (REN.rows || []).filter(function (r) { return r.marcar && r.nuevo && !renameClosed(r); });
+  }
+  function renderRename() {
+    var box = $("renameBox");
+    box.hidden = !canSave;
+    if (!canSave) { return; }
+    var dirs = renameDirs();
+    $("renameScan").disabled = REN.busy || !dirs.length;
+    $("renameScan").title = dirs.length ? "" : "Elige primero la carpeta General (o la de OC)";
+    $("renamePick").disabled = REN.busy;
+    var list = $("renameList"), rows = REN.rows || [];
+    list.textContent = "";
+    list.hidden = !rows.length;
+    rows.forEach(function (r, i) {
+      var row = el("label", "rename-row" + (r.estado ? " is-" + r.estado : ""));
+      var cb = el("input");
+      cb.type = "checkbox"; cb.checked = !!r.marcar && !renameClosed(r); cb.dataset.renameRow = i;
+      cb.disabled = REN.busy || !r.nuevo || r.choque || renameClosed(r);
+      row.appendChild(cb);
+      var body = el("span", "rename-body");
+      body.appendChild(el("span", "rename-old", r.name));
+      body.appendChild(el("span", "rename-new", r.nuevo ? "→ " + r.nuevo : "Sin nombre nuevo"));
+      body.appendChild(el("span", "rename-meta", r.where + " · " + (r.fuente === "documento" ? "fecha del documento" : "día en que se guardó")));
+      var why = r.estado ? r.nota : r.motivo;
+      if (why) { body.appendChild(el("span", "rename-why", why)); }
+      row.appendChild(body);
+      list.appendChild(row);
+    });
+    var n = renameMarked().length, go = $("renameGo");
+    go.hidden = !rows.length;
+    go.disabled = REN.busy || !n;
+    go.textContent = !n ? "Renombrar" : n === 1 ? "Renombrar 1 archivo" : "Renombrar " + n + " archivos";
+  }
+  function renameScan(dirs) {
+    if (REN.busy || !dirs.length) { return Promise.resolve(); }
+    REN.busy = true; REN.rows = null; REN.dirs = dirs;
+    renameSay("Buscando…");
+    renderRename();
+    var R = window.QA.rename;
+    return R.scan(dirs, {
+      readText: window.pdfjsLib ? R.pdfText(window.pdfjsLib) : null,
+      onDir: function (w, n) { renameSay("Buscando… " + n + (n === 1 ? " carpeta" : " carpetas")); },
+      onFile: function (i, n) { renameSay("Leyendo la fecha de cada documento… " + i + " de " + n); }
+    }).then(function (r) {
+      REN.rows = r.rows;
+      var where = r.folders === 1 ? "1 carpeta" : r.folders + " carpetas";
+      if (!r.rows.length) { renameSay("No hay archivos con el nombre de antes (" + where + ", " + r.files + " archivos)."); return; }
+      var marked = r.rows.filter(function (x) { return x.marcar; }).length;
+      renameSay((r.rows.length === 1 ? "1 archivo" : r.rows.length + " archivos") + " con el nombre de antes en " + where + ". " +
+        (marked === r.rows.length ? "Revisa los nombres nuevos y renombra." : "Los que no están marcados dicen por qué: márcalos solo si el nombre nuevo está bien."));
+    }, function (e) {
+      renameSay("No se pudo leer la carpeta (" + ((e && e.name) || "error") + ").");
+    }).then(function () { REN.busy = false; renderRename(); });
+  }
+  function renameNote(res) {
+    if (REN_RESULT[res.estado]) { return REN_RESULT[res.estado]; }
+    var e = res.error || {};
+    if (e.own) { return e.message; }
+    return "No se pudo renombrar (" + (e.name || e.message || "error") + "). Revisa que no esté abierto en otro programa y vuelve a intentar";
+  }
+  function renameGo() {
+    var rows = renameMarked();
+    if (REN.busy || !rows.length) { return; }
+    N.grantDirs(REN.dirs, clickActive).then(function () {
+      REN.busy = true; renderRename();
+      return window.QA.rename.apply(rows, function (res, i, n) {
+        res.row.estado = res.estado; res.row.nota = renameNote(res);
+        /* la copia que quedó, o el resto incompleto: hay que verlo a mano */
+        res.row.final = !!(res.error && (res.error.copied || res.error.leftover));
+        renameSay("Renombrando… " + i + " de " + n);
+      }).then(function (res) {
+        var ok = res.filter(function (x) { return x.estado === "ok"; }).length, bad = res.length - ok;
+        renameSay((ok === 1 ? "Se renombró 1 archivo." : "Se renombraron " + ok + " archivos.") +
+          (bad ? " " + (bad === 1 ? "1 no se pudo" : bad + " no se pudieron") + ": cada uno dice por qué." : ""));
+      });
+    }).catch(function (e) { renameProblem(e, "Renombrar"); }).then(function () { REN.busy = false; renderRename(); });
+  }
+  function wireRename() {
+    $("renameScan").addEventListener("click", function () {
+      var dirs = renameDirs();
+      if (!dirs.length || REN.busy) { return; }
+      /* el permiso se pide con el clic; con él se puede renombrar después */
+      N.grantDirs(dirs, clickActive).then(function () { return renameScan(dirs); })
+        .catch(function (e) { renameProblem(e, "Buscar en las carpetas de OC"); });
+    });
+    $("renamePick").addEventListener("click", function () {
+      if (REN.busy) { return; }
+      window.showDirectoryPicker({ id: "qa-rename", mode: "readwrite" }).then(function (h) { return renameScan([h]); })
+        .catch(function (e) { if (!e || e.name !== "AbortError") { renameSay("No se pudo usar esa carpeta."); } });
+    });
+    $("renameList").addEventListener("change", function (e) {
+      var i = e.target.dataset && e.target.dataset.renameRow;
+      if (i == null || !REN.rows || !REN.rows[+i]) { return; }
+      REN.rows[+i].marcar = e.target.checked;
+      renderRename();
+    });
+    $("renameGo").addEventListener("click", renameGo);
   }
 
   function updateFileNames() {
@@ -5047,6 +5182,7 @@
     setupInstall();
     loadNetDirs();
     wireAttach();
+    wireRename();
     loadSobDir();
     wireReport();
     restoreReport();

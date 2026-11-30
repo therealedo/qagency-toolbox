@@ -2219,6 +2219,65 @@
     });
   }
 
+  /* ----------------------------------------------- nombres de antes -- */
+
+  /* Hasta la 1.33.14 el App Summary y la carta de elegibilidad de Obamacare
+     llevaban solo el año del plan ("Diaz, Beatriz - OC_App Summary 2027.pdf",
+     o con " (2)" si se guardaron dos). Ahora llevan el año y el mes en que
+     se hicieron ("… 2026 NOV.pdf"). */
+  var OLD_DOC = /^(.+ - OC_)(App Summary|EligibilityNotice) (20\d{2})((?: \(\d{1,3}\))?\.[A-Za-z0-9]{1,5})$/;
+  function oldDocName(name) {
+    var m = OLD_DOC.exec(String(name || ""));
+    return m ? { head: m[1], doc: m[2], kind: m[2] === "App Summary" ? "appsummary" : "eligibility", year: +m[3], tail: m[4] } : null;
+  }
+  /* Qué archivos renombrar. items: todos los archivos encontrados, cada uno
+     con name, path (la subcarpeta) y, los de nombre viejo, docDate (la fecha
+     que dice el documento) y fileDate (el día en que se guardó). La fecha
+     del documento manda; sin ella, la del archivo, que solo se marca si
+     puede ser de ese año del plan (de octubre del año anterior a diciembre:
+     el Open Enrollment empieza en noviembre). No se marca si en la misma
+     carpeta ya hay un archivo con el nombre nuevo, o si dos quedarían con el
+     mismo (Windows no distingue mayúsculas). Cada fila: name, path, kind,
+     nuevo, fecha, fuente ("documento" o "archivo"), motivo (por qué no se
+     marca), choque (el nombre nuevo está tomado: no se puede marcar) y
+     marcar. */
+  function planRenames(items) {
+    var names = {}, rows = [];
+    function key(path, name) { return String(path || "") + "/" + String(name || "").toLowerCase(); }
+    (items || []).forEach(function (it) { names[key(it.path, it.name)] = true; });
+    (items || []).forEach(function (it) {
+      var o = oldDocName(it.name);
+      if (!o) { return; }
+      var fromDoc = U.parseDate(it.docDate), when = fromDoc || U.parseDate(it.fileDate);
+      var row = { name: it.name, path: it.path || "", kind: o.kind, nuevo: "", fecha: when, fuente: fromDoc ? "documento" : "archivo", motivo: "", choque: false, marcar: false };
+      rows.push(row);
+      if (!when) { row.motivo = "No se sabe cuándo se hizo"; return; }
+      row.nuevo = o.head + o.doc + " " + U.yearMonth(when) + o.tail;
+      var y = +when.slice(-4), mo = +when.slice(0, 2);
+      /* el nombre tomado manda: con él no se puede renombrar, ni a mano */
+      if (names[key(row.path, row.nuevo)]) {
+        row.motivo = "Ya hay un archivo con el nombre nuevo"; row.choque = true;
+      } else if (!fromDoc && !(y === o.year || (y === o.year - 1 && mo >= 10))) {
+        row.motivo = "El archivo se guardó en " + U.yearMonth(when) + ", que no es del plan " + o.year + ": revísalo";
+      }
+    });
+    var dest = {};
+    rows.forEach(function (r) {
+      if (!r.nuevo) { return; }
+      var k = key(r.path, r.nuevo);
+      (dest[k] = dest[k] || []).push(r);
+    });
+    Object.keys(dest).forEach(function (k) {
+      if (dest[k].length < 2) { return; }
+      dest[k].forEach(function (r) {
+        if (!r.choque) { r.motivo = "Otro archivo quedaría con el mismo nombre"; }
+        r.choque = true;
+      });
+    });
+    rows.forEach(function (r) { r.marcar = !!r.nuevo && !r.motivo; });
+    return rows;
+  }
+
   /* ------------------------------------------------------------- avisos -- */
 
   var SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/;
@@ -2627,7 +2686,7 @@
     tablaAjena: tablaAjena,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,
-    buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, saveNames: saveNames, warnings: warnings, cambios: cambios,
+    buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, saveNames: saveNames, oldDocName: oldDocName, planRenames: planRenames, warnings: warnings, cambios: cambios,
     autoTaskId: autoTaskId, taskById: taskById, outcomeOf: outcomeOf, lineOf: lineOf, gestionOf: gestionOf,
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
