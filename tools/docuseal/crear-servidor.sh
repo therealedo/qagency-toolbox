@@ -20,15 +20,31 @@
 # rompen). Si el servidor se rehace en otro proyecto, la IP cambia: solo hay
 # que cambiar el registro A. Para volver al nombre de la IP:
 #   bash crear-servidor.sh --sin-dominio
+# Para que el proyecto lo pague otra cuenta de facturacion (la de la agencia),
+# sin apagar nada: la cuenta nueva pasa a pagarlo y recibe la alerta de gasto.
+# Lo corre la cuenta de Google de la agencia, ya Propietario del proyecto:
+#   bash crear-servidor.sh --pasar-facturacion
+#   bash crear-servidor.sh --pasar-facturacion --cuenta 0X0X0X-0X0X0X-0X0X0X
 set -euo pipefail
 
 NUEVOS=0
 DOMINIO=""
 SIN_DOMINIO=0
+PASAR=0
+CUENTA=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --codigos-nuevos) NUEVOS=1 ;;
     --sin-dominio) SIN_DOMINIO=1 ;;
+    --pasar-facturacion) PASAR=1 ;;
+    --cuenta)
+      CUENTA="$(printf '%s' "${2:-}" | tr '[:lower:]' '[:upper:]')"
+      shift
+      if ! [[ "$CUENTA" =~ ^[0-9A-Z]{6}-[0-9A-Z]{6}-[0-9A-Z]{6}$ ]]; then
+        echo "Eso no parece el numero de una cuenta de facturacion (por ejemplo: 0X0X0X-0X0X0X-0X0X0X)."
+        exit 1
+      fi
+      ;;
     --dominio)
       DOMINIO="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
       shift
@@ -37,12 +53,20 @@ while [ $# -gt 0 ]; do
         exit 1
       fi
       ;;
-    *) echo "Opcion desconocida: $1 (son --codigos-nuevos, --dominio <nombre> y --sin-dominio)"; exit 1 ;;
+    *) echo "Opcion desconocida: $1 (son --codigos-nuevos, --dominio <nombre>, --sin-dominio y --pasar-facturacion [--cuenta <numero>])"; exit 1 ;;
   esac
   shift
 done
 if [ -n "$DOMINIO" ] && [ "$SIN_DOMINIO" = 1 ]; then
   echo "Use --dominio o --sin-dominio, no los dos."
+  exit 1
+fi
+if [ "$PASAR" = 1 ] && { [ "$NUEVOS" = 1 ] || [ -n "$DOMINIO" ] || [ "$SIN_DOMINIO" = 1 ]; }; then
+  echo "--pasar-facturacion va solo (o con --cuenta <numero>)."
+  exit 1
+fi
+if [ -n "$CUENTA" ] && [ "$PASAR" = 0 ]; then
+  echo "--cuenta va con --pasar-facturacion."
   exit 1
 fi
 
@@ -57,6 +81,81 @@ if [ -z "$PROJECT" ]; then
   echo "No hay proyecto elegido. Elija uno arriba en la consola y vuelva a correr el script."
   exit 1
 fi
+
+# --- alerta ---
+# Alerta de presupuesto (avisa por correo al 50%, 90% y 100% de 20 USD), en la
+# cuenta de facturacion que paga el proyecto. No la repite si ya esta.
+alerta_de_gasto() {
+  local billing
+  billing="$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)')"
+  billing="${billing#billingAccounts/}"
+  if ! gcloud billing budgets list --billing-account="$billing" --format='value(displayName)' 2>/dev/null | grep -qx "Firmas QAgency"; then
+    gcloud billing budgets create --billing-account="$billing" --display-name="Firmas QAgency" \
+      --budget-amount=20USD --filter-projects="projects/$PROJECT" \
+      --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0
+  fi
+}
+# --- fin alerta ---
+
+# --- facturacion ---
+# Pasa el proyecto a otra cuenta de facturacion sin apagar nada: solo cambia
+# quien paga. Nunca desactiva la facturacion ni la pasa a una cuenta cerrada
+# (las dos cosas apagan el servidor).
+if [ "$PASAR" = 1 ]; then
+  ACTUAL="$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)')"
+  ACTUAL="${ACTUAL#billingAccounts/}"
+  if [ -z "$CUENTA" ]; then
+    OTRAS="$(gcloud billing accounts list --filter=open=true --format='value(name)' | sed 's#^billingAccounts/##' | awk -v a="$ACTUAL" 'NF && $0 != a')"
+    if [ -z "$OTRAS" ]; then
+      echo "No hay otra cuenta de facturacion abierta que este usuario pueda usar."
+      echo "Abra Cloud Shell con la cuenta de Google de la agencia, la que creo su cuenta de facturacion."
+      exit 1
+    fi
+    if [ "$(printf '%s\n' "$OTRAS" | wc -l)" -gt 1 ]; then
+      echo "Hay mas de una cuenta de facturacion. Corra la linea de la cuenta de la agencia:"
+      printf '%s\n' "$OTRAS" | while read -r c; do echo "  bash crear-servidor.sh --pasar-facturacion --cuenta $c"; done
+      exit 1
+    fi
+    CUENTA="$OTRAS"
+    if ! [[ "$CUENTA" =~ ^[0-9A-Z]{6}-[0-9A-Z]{6}-[0-9A-Z]{6}$ ]]; then
+      echo "Google devolvio una cuenta que no se entiende ($CUENTA); no se cambio nada."
+      exit 1
+    fi
+  fi
+  if [ "$(gcloud billing accounts describe "$CUENTA" --format='value(open)' 2>/dev/null || true)" != "True" ]; then
+    echo "La cuenta $CUENTA no esta abierta, o este usuario no la puede usar; no se cambio nada."
+    echo "(Pasar el proyecto a una cuenta cerrada apagaria el servidor.)"
+    exit 1
+  fi
+  if [ "$CUENTA" = "$ACTUAL" ]; then
+    echo "El proyecto ya lo paga la cuenta $CUENTA."
+  else
+    echo "Proyecto $PROJECT: lo pasa a pagar la cuenta $CUENTA (antes: ${ACTUAL:-ninguna}). El servidor sigue encendido."
+    if ! gcloud billing projects link "$PROJECT" --billing-account="$CUENTA"; then
+      echo
+      echo "Google no dejo cambiar la cuenta de facturacion; el proyecto y el servidor siguen igual."
+      echo "Esta cuenta de Google tiene que ser Propietario del proyecto (con la invitacion aceptada)"
+      echo "y administrar la cuenta $CUENTA. Si el error pide permiso sobre la cuenta anterior: la agencia"
+      echo "le da al administrador actual el rol \"Usuario de la cuenta de facturacion\" en la $CUENTA,"
+      echo "y el administrador actual corre:"
+      echo "  bash crear-servidor.sh --pasar-facturacion --cuenta $CUENTA"
+      exit 1
+    fi
+  fi
+  AHORA="$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)')"
+  if [ "${AHORA#billingAccounts/}" != "$CUENTA" ] || [ "$(gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)')" != "True" ]; then
+    echo "Google no muestra el proyecto pagado por la cuenta $CUENTA. Revise en Facturacion > Mis proyectos."
+    exit 1
+  fi
+  gcloud services enable billingbudgets.googleapis.com
+  alerta_de_gasto
+  echo
+  echo "Listo: la cuenta $CUENTA paga el proyecto $PROJECT, con la alerta de gasto de 20 USD"
+  echo "(avisa por correo al 50%, 90% y 100%). El servidor no se toco."
+  exit 0
+fi
+# --- fin facturacion ---
+
 if [ "$(gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)')" != "True" ]; then
   echo "El proyecto $PROJECT no tiene la facturacion activa. Activela y vuelva a correr el script."
   exit 1
@@ -271,14 +370,7 @@ fi
 gcloud compute disks add-resource-policies "$NAME" --zone="$ZONE" \
   --resource-policies="$NAME-diario" 2>/dev/null || true
 
-# Alerta de presupuesto (avisa por correo al 50%, 90% y 100% de 20 USD).
-BILLING="$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)')"
-BILLING="${BILLING#billingAccounts/}"
-if ! gcloud billing budgets list --billing-account="$BILLING" --format='value(displayName)' 2>/dev/null | grep -qx "Firmas QAgency"; then
-  gcloud billing budgets create --billing-account="$BILLING" --display-name="Firmas QAgency" \
-    --budget-amount=20USD --filter-projects="projects/$PROJECT" \
-    --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0
-fi
+alerta_de_gasto
 
 if [ "$NUEVA" = 1 ]; then
   echo
