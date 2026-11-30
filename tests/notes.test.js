@@ -194,6 +194,24 @@ test("nota: Obamacare enviada como el template OBAMACARE APP", () => {
   ].join("\n"));
 });
 
+test("nota: quien el MKPL envió a Medicaid o CHIP no pide cobertura, y la nota dice a qué programa va", () => {
+  const personas = [{ titular: true, taxes: true, cobertura: true },
+    { nombre: "ROSA DIAZ", taxes: true, cobertura: true },
+    { nombre: "LEO DIAZ", taxes: true, cobertura: false, referido: "Medicaid" },
+    { nombre: "IVAN DIAZ", taxes: true, cobertura: false, referido: "Medicaid" },
+    { nombre: "NOA DIAZ", taxes: true, cobertura: false, referido: "CHIP" }];
+  assert.match(N.buildNote(make({ line: "oc", outcome: "enviada", gestion: "nueva", personas })),
+    /\nSon 5 en los taxes \(Beatriz, Rosa, Leo, Ivan, Noa\) y 2 pidiendo cobertura \(Beatriz, Rosa\)\. El MKPL envió a Leo e Ivan a Medicaid y a Noa a CHIP\.\n/);
+  assert.match(N.buildNote(make({ line: "oc", outcome: "pendiente", gestion: "nueva", personas })),
+    /\nSolicitan cobertura: 2 \(Beatriz, Rosa\)\.\nEl MKPL envió a Leo e Ivan a Medicaid y a Noa a CHIP\.(\n|$)/);
+  /* si el agente le vuelve a pedir cobertura, la nota ya no lo manda a Medicaid */
+  const leoPide = personas.map((p) => p.nombre === "LEO DIAZ" ? Object.assign({}, p, { cobertura: true }) : p);
+  assert.match(N.buildNote(make({ line: "oc", outcome: "enviada", gestion: "nueva", personas: leoPide })),
+    / y 3 pidiendo cobertura \(Beatriz, Rosa, Leo\)\. El MKPL envió a Ivan a Medicaid y a Noa a CHIP\.\n/);
+  /* nadie enviado: la nota queda como siempre */
+  assert.doesNotMatch(N.buildNote(make({ line: "oc", outcome: "enviada", gestion: "nueva", personas: personas.slice(0, 2) })), /Medicaid|CHIP/);
+});
+
 test("nota: ingresos por persona, documentos pedidos y pago", () => {
   const note = N.buildNote(make({
     line: "oc", outcome: "enviada", gestion: "renovacion", personas: familia, plataforma: "MKPL", prima: "25.4",
@@ -1386,6 +1404,60 @@ test("mergeHousehold: lo que el agente ya escribió se queda, y la diferencia co
   ]);
 });
 
+/* Quien el MKPL envía a Medicaid o CHIP (la carta de elegibilidad, My Plans &
+   Programs) no pide cobertura del Mercado, aunque el App Summary diga que la
+   pidió: esos documentos mandan más. */
+const leoHijo = { nombre: "LEO TORRES", parentesco: "Hijo/a", cobertura: true };
+test("mergeReferidos: quien el MKPL envía a Medicaid no pide cobertura, y el App Summary no se la vuelve a pedir", () => {
+  const f = casa([{ titular: true, taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "" }]);
+  N.mergeHousehold(f, DOC_HOGAR.concat([leoHijo]), 1);
+  assert.equal(N.mergeReferidos(f, [{ nombre: "LEO", programa: "Medicaid" }], 2), 2);
+  const leo = f.personas.find((p) => p.nombre === "LEO TORRES");
+  assert.deepEqual([leo.taxes, leo.cobertura, leo.referido], [true, false, "Medicaid"]);
+  assert.deepEqual(N.cambios(Object.assign(f, { base: {} })), []);
+  N.mergeHousehold(f, [leoHijo], 1);
+  assert.equal(leo.cobertura, false);
+  /* lo que el agente cambia a mano se queda */
+  leo.cobertura = true; leo.hand = { cobertura: true };
+  N.mergeReferidos(f, [{ nombre: "LEO", programa: "Medicaid" }], 2);
+  assert.equal(leo.cobertura, true);
+});
+
+test("mergeReferidos: con la carta antes que el App Summary, la persona entra sin cobertura y así se queda", () => {
+  const f = casa([{ titular: true, taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "" }]);
+  N.mergeReferidos(f, [{ nombre: "LEO", programa: "CHIP" }], 2);
+  assert.deepEqual(f.personas.slice(1).map((p) => [p.nombre, p.taxes, p.cobertura, p.referido]), [["LEO", true, false, "CHIP"]]);
+  N.mergeHousehold(f, DOC_HOGAR.concat([leoHijo]), 1);
+  /* entró solo con el nombre de pila: toma el nombre completo del App Summary */
+  assert.deepEqual(f.personas.slice(1).map((p) => [p.nombre, p.cobertura, p.parentesco]),
+    [["LEO TORRES", false, "Hijo/a"], ["LUIS TORRES", true, "Cónyuge"], ["SOFIA TORRES", true, "Hijo/a"]]);
+});
+
+test("mergeReferidos: solo el nombre de pila vale si una sola persona del hogar, el titular incluido, se llama así", () => {
+  const tit = { titular: true, taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "" };
+  const dos = casa([tit, { nombre: "LUIS TORRES", taxes: true, cobertura: true }, { nombre: "LUIS PEREZ", taxes: true, cobertura: true }]);
+  N.mergeReferidos(dos, [{ nombre: "LUIS", programa: "Medicaid" }], 2);
+  assert.deepEqual(dos.personas.map((p) => [p.nombre, p.cobertura, p.referido]),
+    [[undefined, true, undefined], ["LUIS TORRES", true, undefined], ["LUIS PEREZ", true, undefined]]);
+  /* el titular y su hijo JR se llaman igual: no se sabe cuál es */
+  const jr = { nombres: "LUIS", apellidos: "TORRES", quitados: [], personas: [Object.assign({}, tit), { nombre: "LUIS TORRES JR", taxes: true, cobertura: true }] };
+  N.mergeReferidos(jr, [{ nombre: "LUIS", programa: "Medicaid" }], 2);
+  assert.deepEqual(jr.personas.map((p) => [p.cobertura, p.referido]), [[true, undefined], [true, undefined]]);
+  /* el único que se llama así es el titular */
+  const solo = { nombres: "LUIS", apellidos: "TORRES", quitados: [], personas: [Object.assign({}, tit), { nombre: "ANA TORRES", taxes: true, cobertura: true }] };
+  N.mergeReferidos(solo, [{ nombre: "LUIS", programa: "Medicaid" }], 2);
+  assert.deepEqual(solo.personas.map((p) => [p.cobertura, p.referido || ""]), [[false, "Medicaid"], [true, ""]]);
+});
+
+test("mergeReferidos: la lista no es el hogar entero, así que no convierte en «Se agrega» a quien se escribió a mano", () => {
+  const f = casa([{ titular: true, taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "" },
+    { nombre: "ROSA TORRES", taxes: true, cobertura: true }, { nombre: "LUIS TORRES", taxes: true, cobertura: true }]);
+  N.mergeReferidos(f, [{ nombre: "LUIS", programa: "Medicaid" }], 2);
+  assert.equal(f.personas[2].cobertura, false);
+  assert.ok(!f.hogarPdf);
+  assert.deepEqual(N.cambios(Object.assign(f, { base: {} })), []);
+});
+
 /* La tabla de asegurados de una aplicación suplementaria (`distintas`): cada
    fila es otra persona, y una fila que no es la del titular nunca es él. */
 const hijas = [
@@ -1877,7 +1949,10 @@ test("SoB: sin Plan ID, también el archivo que se llama como el código del pla
   assert.equal(N.sobPick(m, d), "FB/2027/HMO/2129.pdf");
   /* un código con letras también: "myBlue Essentials Silver 27M07-01C" */
   const s = make({ line: "oc", plan: "myBlue Essentials Silver 27M07-01C", planId: "30252FL0210001", anio: "2027" });
-  assert.deepEqual(N.sobMatches([{ name: "27M07-01C.pdf", path: "FB/2027", ids: [] }], s).map((x) => x.key), ["FB/2027/27M07-01C.pdf"]);
+  const porCodigo = N.sobMatches([{ name: "27M07-01C.pdf", path: "FB/2027", ids: [] }], s);
+  assert.deepEqual(porCodigo.map((x) => [x.key, x.label]), [["FB/2027/27M07-01C.pdf", "Por el código del plan"]]);
+  /* el código es ese plan, también en una Plata: se elige solo */
+  assert.equal(N.sobPick(porCodigo, s), "FB/2027/27M07-01C.pdf");
   /* una palabra sin números no es un código */
   assert.deepEqual(N.sobMatches([{ name: "Silver.pdf", path: "", ids: [] }], make({ line: "oc", plan: "Clarity Silver", planId: "49004FL0010031" })), []);
 });

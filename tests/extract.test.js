@@ -591,6 +591,13 @@ const OC_DOCS = {
   "OC My Plans & Programs Florida Blue": { type: "oc_plans", net: "plans", fields: { titularPlan: "ROSA FUENTES MORA",
     plan: "myBlue Silver 26M02-04C", planId: "30252FL0070062", prima: "$104.00", appId: "4412345680", miembros: "ROSA FUENTES MORA",
     nombres: "ROSA", apellidos: "FUENTES MORA", efectiva: "12/01/2026", estado: "Initial enrollment", compania: "FLORIDA BLUE", telCompania: "(800) 352-2583", anio: "2026" } },
+  /* los beneficios empiezan en su propia línea ("($0 Deductible / … / $20"),
+     con el menú en medio ("Communication" / "preferences") y cortados con
+     "…": el plan es la línea de arriba, pasando el botón "Go to my plan
+     benefits" */
+  "OC My Plans & Programs Benefits Line": { type: "oc_plans", net: "plans", fields: { titularPlan: "MARLEN QUIROZ",
+    plan: "myBlue Essentials Silver 27M07-01C", planId: "30252FL0210001", prima: "$134.21", appId: "4412345702", miembros: "MARLEN QUIROZ",
+    nombres: "MARLEN", apellidos: "QUIROZ", efectiva: "01/01/2027", estado: "Active", compania: "FLORIDA BLUE", telCompania: "(800) 352-2583", anio: "2027" } },
   /* el titular es el de la esquina de arriba ("Ramon     Menu") aunque salga
      segundo en Members, donde su fila trae las fechas encima del nombre */
   "OC My Plans & Programs Second Member": { type: "oc_plans", net: "plans", fields: { titularPlan: "RAMON DE LA PAZ",
@@ -631,6 +638,29 @@ const OC_DOCS = {
      MERCADO") habla de Medicare, Medicaid e ingresos, pero nadie pidió nada */
   "OC Eligibility Notice ES": { type: "oc_elig", net: "eligibility", fields: {
     appId: "4412345679", anio: "2027", nombres: "MARTA", apellidos: "LOPEZ VIDAL", ingreso: "$21,000.00" } },
+  /* la carta en español con un hijo que el Mercado envía a Medicaid: el punto
+     de «Puede ser elegible para Medicaid … Enviamos esta información a su
+     agencia estatal» es de Luis (más abajo, «Puede que no sea elegible para
+     Medicaid» no es esto). Debajo de los nombres van las iniciales de los
+     apellidos, menos uno que va entero ("R  R  Garcia  R"): los documentos
+     son de cada uno */
+  "OC Eligibility Notice Medicaid ES": { type: "oc_elig", net: "eligibility", fields: {
+    appId: "4412345701", anio: "2027", nombres: "PEDRO", apellidos: "SANDOVAL QUIROGA", ingreso: "$39,000.00",
+    referidos: [{ nombre: "LUIS", programa: "Medicaid" }],
+    docs: [{ cat: "immigration", persona: "PEDRO", fecha: "03/01/2027" }, { cat: "immigration", persona: "ROSALIA", fecha: "03/01/2027" },
+      { cat: "immigration", persona: "CELESTE GARCIA", fecha: "03/01/2027" }] } },
+  /* dos grupos de cobertura y, en «Medicaid and CHIP coverage», el hijo que
+     el Mercado envía a la agencia del estado (su apellido sigue en la línea
+     de abajo, después de "Remove") */
+  "OC My Plans & Programs Medicaid": { type: "oc_plans", net: "plans", fields: {
+    plan: "Clarity Silver", planId: "49004FL0010031", telCompania: "(877) 687-1169", prima: "$41.75", appId: "4412345701",
+    titularPlan: "PEDRO SANDOVAL QUIROGA", miembros: "PEDRO SANDOVAL QUIROGA\nCELESTE GARCIA\nROSALIA SANDOVAL GARCIA",
+    nombres: "PEDRO", apellidos: "SANDOVAL QUIROGA", efectiva: "01/01/2027", estado: "Initial enrollment", compania: "AMBETTER", anio: "2027",
+    grupos: [
+      { plan: "Clarity Silver", planId: "49004FL0010031", prima: "$31.50", compania: "AMBETTER", miembros: ["PEDRO SANDOVAL QUIROGA", "CELESTE GARCIA"] },
+      { plan: "Clarity Silver", planId: "49004FL0010031", prima: "$10.25", compania: "AMBETTER", miembros: ["ROSALIA SANDOVAL GARCIA"] }
+    ],
+    referidos: [{ nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }] } },
   /* escaneo: texto del OCR. El ingreso es el anual, no el del mes; "2/17/41"
      es una fecha de nacimiento, no puede ser de 2041 */
   "OC App Summary OCR": { type: "oc_app", net: "appsummary", fields: {
@@ -1022,6 +1052,46 @@ test("App Summary: una persona cuyo nombre queda en la página siguiente a «Nam
     const t = base.replace("Name\nLuis Torres", "Name" + cut + "Luis Torres").replace("Name\nSofia Torres", "Name" + cut + "Sofia Torres");
     assert.deepEqual(X.extract(t, "document.pdf", "oc").fields.personas, all, JSON.stringify(cut));
   }
+});
+
+test("My Plans & Programs: con los beneficios en su propia línea y el código del plan solo, el nombre está más arriba", () => {
+  const t = fixture("OC My Plans & Programs Benefits Line").replace("myBlue Essentials Silver 27M07-01C", "myBlue Essentials Silver\n27M07-01C");
+  assert.equal(X.extract(t, "document.pdf", "oc").fields.plan, "myBlue Essentials Silver 27M07-01C");
+});
+
+/* El Mercado envía a la agencia del estado a quien puede tener Medicaid o
+   CHIP: no pide cobertura del Mercado. */
+test("Eligibility Notice: «Likely eligible for Medicaid / CHIP … We sent your information to your state agency» es de quien tiene el punto; «Likely not eligible» no", () => {
+  const text = eligPage([
+    textItem("Likely eligible for Medicaid based on this month's household income of $2,100. We", 40, 480),
+    textItem("sent your information to your state agency.", 40, 468), textItem("•", 555, 468),
+    textItem("Likely eligible for CHIP. We sent your information to your state agency.", 40, 450), textItem("•", 505, 450),
+    textItem("Likely not eligible for Medicaid because this month's household income of $2,100 is too high.", 40, 430), textItem("•", 455, 430)
+  ]);
+  assert.deepEqual(X.extract(text, "document.pdf", "oc").fields.referidos, [
+    { nombre: "SOFIA RAMOS", programa: "Medicaid" }, { nombre: "DIEGO RAMOS", programa: "CHIP" }
+  ]);
+});
+
+test("My Plans & Programs: en «Medicaid and CHIP coverage» cuenta quien va a Medicaid o CHIP, no a quien el estado dijo que no", () => {
+  const t = fixture("OC My Plans & Programs Medicaid").replace(/(GARCIA {2,}contact you)/, "$1\n" + [
+    "Ana Sandoval           Florida KidCare (CHIP) - State agency will contact   Remove",
+    "                       you",
+    "Mario Sandoval Garcia  Florida Medicaid (Not eligible)                       Remove"
+  ].join("\n"));
+  assert.deepEqual(X.extract(t, "document.pdf", "oc").fields.referidos, [
+    { nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }, { nombre: "ANA SANDOVAL", programa: "CHIP" }
+  ]);
+});
+
+test("My Plans & Programs: la tabla de Medicaid termina donde empieza otro texto, y un salto de página no corta la lista", () => {
+  const base = fixture("OC My Plans & Programs Medicaid");
+  const pegado = base.replace(/(GARCIA {2,}contact you)\nContact us/, "$1\nLearn more about Medicaid\nReport a life change\nContact us");
+  assert.deepEqual(X.extract(pegado, "document.pdf", "oc").fields.referidos, [{ nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }]);
+  const salto = base.replace(/(GARCIA {2,}contact you)/, "$1\n\nAna Sandoval           Florida KidCare (CHIP) - State agency will contact you");
+  assert.deepEqual(X.extract(salto, "document.pdf", "oc").fields.referidos, [
+    { nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }, { nombre: "ANA SANDOVAL", programa: "CHIP" }
+  ]);
 });
 
 test("App Summary: sin «Estimated income next year» legible el ingreso sigue siendo el anual, no el del mes", () => {

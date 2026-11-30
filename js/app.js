@@ -625,9 +625,12 @@
         tx.setAttribute("aria-pressed", p.taxes ? "true" : "false"); tx.title = "Está en la declaración de impuestos";
         tg.appendChild(tx);
       }
-      var cv = actBtn("cobertura", i, cancel ? "Se cancela" : "Cobertura", "tog" + (p.cobertura ? " on" : ""));
+      /* el MKPL la envió a Medicaid o CHIP: el botón apagado dice a cuál */
+      var ref = !cancel && !supp && !p.cobertura && U.collapse(p.referido);
+      var cv = actBtn("cobertura", i, cancel ? "Se cancela" : (ref || "Cobertura"), "tog" + (p.cobertura ? " on" : "") + (ref ? " ref" : ""));
       cv.setAttribute("aria-pressed", p.cobertura ? "true" : "false");
-      cv.title = cancel ? "Está en la póliza que se cancela" : (supp ? "Tiene cobertura" : "Pide cobertura");
+      cv.title = ref ? "El MKPL envió a " + personLabel(p) + " a " + ref + ": no pide cobertura del Mercado (clic para pedirla)"
+        : cancel ? "Está en la póliza que se cancela" : (supp ? "Tiene cobertura" : "Pide cobertura");
       tg.appendChild(cv);
       if (!cancel && !supp) { var inc = el("span", "person-inc num", U.parseMoney(p.ingreso) ? U.parseMoney(p.ingreso).replace(/\.00$/, "") : ""); inc.dataset.incFor = i; tg.appendChild(inc); }
       head.appendChild(tg);
@@ -1628,8 +1631,10 @@
       var notes = [];
       var chosen = matches.filter(function (m) { return m.key === pick; })[0];
       if (chosen && chosen.path) { notes.push("Está en la subcarpeta «" + chosen.path + "»: ábrela en la ventana de adjuntar antes de pegar."); }
-      if (matches.some(function (m) { return m.byName; })) {
+      if (matches.some(function (m) { return m.byName && !m.byCode; })) {
         notes.push("Ningún archivo trae el Plan ID " + planId + ": se buscó por el nombre del plan, que no dice el nivel de CSR. Ábrelo y revisa el % AV antes de copiar.");
+      } else if (matches.some(function (m) { return m.byCode; })) {
+        notes.push("Ningún archivo trae el Plan ID " + planId + ": se encontró por el código del plan, que es el del plan inscrito.");
       }
       if (matches.length > 1 && !hios.variant && !SOB.pick) {
         notes.push(suggest && suggest !== "01" ? "Sugerido por el ingreso del hogar frente a la línea de pobreza: revísalo con la Eligibility antes de copiar."
@@ -3442,7 +3447,7 @@
     }
     /* lo que va a las listas o a los selectores se aparta del resto */
     var special = {};
-    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila"].forEach(function (k) {
+    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila", "referidos"].forEach(function (k) {
       if (k in fields) { special[k] = fields[k]; delete fields[k]; }
     });
     /* "You've stopped your Marketplace coverage" (la renovación, Cancelada) o
@@ -3527,6 +3532,9 @@
       var ing = U.parseMoney(special.ingreso);
       if (ing) { applied += N.mergeHousehold(S.f, [{ titular: true, ingreso: ing }], rank, true); }
       if (special.hogar) { S.f.hogarDoc = special.hogar; }
+      /* quienes el MKPL envió a Medicaid o CHIP (la carta de elegibilidad, My
+         Plans & Programs): no piden cobertura, aunque el App Summary diga que sí */
+      if (special.referidos) { applied += N.mergeReferidos(S.f, special.referidos, rank); }
       if (special.docs) { applied += N.mergeDocs(S.f, special.docs, sent, S.files); }
     }
     /* Medicare: un documento con prima prende el interruptor de la prima */

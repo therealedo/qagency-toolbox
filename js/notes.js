@@ -62,6 +62,8 @@
         ingreso: U.moneyNumber(p.ingreso), parentesco: val(p.parentesco),
         dependiente: typeof p.dependiente === "boolean" ? p.dependiente : null,
         estatus: val(p.estatus), estatusOtro: val(p.estatusOtro), sexo: val(p.sexo),
+        /* el programa del estado al que la envió el MKPL (Medicaid o CHIP) */
+        referido: val(p.referido),
         /* el lugar en d.personas y el código Q propio */
         idx: idx, codigoQ: val(p.codigoQ)
       };
@@ -70,6 +72,23 @@
   function enTaxes(d) { return personas(d).filter(function (p) { return p.taxes; }); }
   function conCobertura(d) { return personas(d).filter(function (p) { return p.cobertura; }); }
   function names(list) { return list.length ? " (" + list.map(function (p) { return p.first; }).join(", ") + ")" : ""; }
+  /* "Leo", "Leo y Noa", "Leo, Noa e Ivan" ("e" antes de un nombre que suena i) */
+  function lista(xs) {
+    if (xs.length < 2) { return xs[0] || ""; }
+    var last = xs[xs.length - 1];
+    return xs.slice(0, -1).join(", ") + (/^h?[ií](?![aeiouáéíóú])/i.test(last) ? " e " : " y ") + last;
+  }
+  /* Quienes el MKPL envió a Medicaid o CHIP y no piden cobertura del Mercado:
+     "El MKPL envió a Leo y Ivan a Medicaid y a Noa a CHIP." Si el agente le
+     vuelve a pedir cobertura a alguien, la nota ya no lo manda al estado. */
+  function referidos(d) {
+    var ps = personas(d).filter(function (p) { return p.referido && !p.cobertura; }), progs = [];
+    ps.forEach(function (p) { if (progs.indexOf(p.referido) < 0) { progs.push(p.referido); } });
+    if (!progs.length) { return ""; }
+    return "El MKPL envió " + progs.map(function (g) {
+      return "a " + lista(ps.filter(function (p) { return p.referido === g; }).map(function (p) { return p.first; })) + " a " + g;
+    }).join(" y ") + ".";
+  }
   /* Suplementario: quienes tienen cobertura, el titular como "el cliente" y
      los demás por su nombre de pila: "el cliente, Maria y Luis" */
   function cubiertos(d) {
@@ -948,6 +967,7 @@
       if (inc !== null) { raw("Income: " + moneyShort(inc) + "."); }
       if (tax.length) { raw("En taxes: " + tax.length + names(tax) + "."); }
       if (cov.length) { raw("Solicitan cobertura: " + cov.length + names(cov) + "."); }
+      if (referidos(d)) { raw(referidos(d)); }
       cambiosBlock(d, raw);
       if (d.periodo === "SEP") { add("Enrollment Period", "SEP" + (val(d.motivoSep) ? " - " + val(d.motivoSep) : "")); }
       var plans = planesOf(d);
@@ -965,7 +985,8 @@
     }
 
     /* App enviada, como el template OBAMACARE APP */
-    if (inc !== null || tax.length || cov.length) {
+    var ref = referidos(d);
+    if (inc !== null || tax.length || cov.length || ref) {
       var s = "";
       if (inc !== null) {
         var earners = tax.filter(function (p) { return p.ingreso && cuentaIngreso(d, p); });
@@ -974,6 +995,7 @@
       }
       if (tax.length) { s += (tax.length === 1 ? "Es " : "Son ") + tax.length + " en los taxes" + names(tax) + (cov.length ? " y " : "."); }
       if (cov.length) { s += cov.length + " pidiendo cobertura" + names(cov) + "."; }
+      if (ref) { s = s.trim() + " " + ref; }
       raw(s.trim());
     }
     notaHijos(d, raw);
@@ -1183,25 +1205,28 @@
     if (!all.length && val(d.plan)) {
       /* el nombre del plan, o su código al final ("myBlue Bronze (HSA) 2129"
          en FB/2027/HMO/2129.pdf); una palabra sin números no es un código */
-      var code = val(d.plan).split(/\s+/).pop().replace(/[()]/g, "");
-      var wants = [plainName(d.plan)].concat(/\d/.test(code) ? [plainName(code)] : []);
-      all = files.filter(function (it) { return wants.indexOf(plainName(it.name)) >= 0; })
-        .map(function (it) { return { variant: "", year: yearIn(it.name) || yearIn(it.path), byName: true, it: it }; });
+      var code = val(d.plan).split(/\s+/).pop().replace(/[()]/g, ""), byCode = /\d/.test(code) ? plainName(code) : "";
+      all = files.filter(function (it) { var n = plainName(it.name); return n === plainName(d.plan) || (byCode && n === byCode); })
+        .map(function (it) {
+          /* el código ("27M07-01C") es ese plan, nivel incluido; el nombre solo
+             ("Clarity Silver") puede ser de cualquier nivel */
+          return { variant: "", year: yearIn(it.name) || yearIn(it.path), byName: true, byCode: !!byCode && plainName(it.name) === byCode, it: it };
+        });
     }
     var year = String(planYearOf(d));
     if (all.some(function (x) { return x.year === year; })) { all = all.filter(function (x) { return !x.year || x.year === year; }); }
     if (p.variant && all.some(function (x) { return x.variant === p.variant; })) { all = all.filter(function (x) { return x.variant === p.variant; }); }
     return all.map(function (x) {
       var path = x.it.path || "";
-      return { key: (path ? path + "/" : "") + x.it.name, name: x.it.name, path: path, variant: x.variant, year: x.year, byName: !!x.byName,
-               label: x.byName ? "Por el nombre del plan" : C.CSR_VARIANTS[x.variant] || (x.variant ? "-" + x.variant : "Sin nivel") };
+      return { key: (path ? path + "/" : "") + x.it.name, name: x.it.name, path: path, variant: x.variant, year: x.year, byName: !!x.byName, byCode: !!x.byCode,
+               label: x.byCode ? "Por el código del plan" : x.byName ? "Por el nombre del plan" : C.CSR_VARIANTS[x.variant] || (x.variant ? "-" + x.variant : "Sin nivel") };
     }).sort(function (a, b) { return a.variant === b.variant ? (a.key < b.key ? -1 : 1) : (a.variant < b.variant ? -1 : 1); });
   }
   /* El archivo que se propone (su key): el nivel que traía el documento, si
      no el sugerido; con uno solo, ese, salvo una Plata hallada solo por el
      nombre, que puede ser de otro nivel. */
   function sobPick(matches, d) {
-    if (matches.length === 1) { return matches[0].byName && isSilver(d.plan) ? "" : matches[0].key; }
+    if (matches.length === 1) { return matches[0].byName && !matches[0].byCode && isSilver(d.plan) ? "" : matches[0].key; }
     var p = planHios(d), want = (p && p.variant) || csrSuggest(d);
     var hit = want && matches.filter(function (x) { return x.variant === want; })[0];
     return hit ? hit.key : "";
@@ -1323,6 +1348,11 @@
      trae nombre y apellido) y que está en los taxes y pide cobertura. */
   function confirmMember(p, name) {
     p.orig = p.orig || {};
+    /* entró solo con el nombre de pila (la carta de elegibilidad): toma el
+       nombre completo, si nadie lo cambió a mano */
+    if (p.pila && !p.titular && words(name).length > 1 && words(name)[0] === words(p.nombre)[0] && same(p.nombre, p.orig.nombre)) {
+      p.nombre = upper(name); p.orig.nombre = p.nombre; delete p.pila;
+    }
     if (!p.titular && !("nombre" in p.orig) && words(name).length > 1 && words(p.nombre).length > 1) { p.orig.nombre = upper(name); }
     if (!("taxes" in p.orig)) { p.orig.taxes = true; p.orig.cobertura = true; }
   }
@@ -1365,7 +1395,8 @@
      - `distintas`: la lista es la tabla de asegurados de una aplicación
        suplementaria, una fila por persona (ver `porFila`). */
   /* `sexo` ("a" / "o") no tiene campo en el hogar: sale en la hoja de cambios */
-  var HOGAR_KEYS = ["parentesco", "estatus", "ingreso", "dob", "sexo"];
+  /* `referido` (Medicaid o CHIP) sale en la nota */
+  var HOGAR_KEYS = ["parentesco", "estatus", "ingreso", "dob", "sexo", "referido"];
   var FLAG_KEYS = ["cobertura", "dependiente"];
   function sameValue(k, a, b) {
     if (k === "ingreso") { return U.moneyNumber(a) === U.moneyNumber(b); }
@@ -1457,6 +1488,41 @@
   function recordarFila(p, name) {
     p.filas = p.filas || [];
     if (!p.filas.some(function (x) { return sameName(x, name); })) { p.filas.push(upper(name)); }
+  }
+  /* Quienes el MKPL envió a Medicaid o CHIP (la carta de elegibilidad, My
+     Plans & Programs): no piden cobertura del Mercado, y `referido` dice a
+     qué programa van. Quien todavía no está en el hogar se agrega así. Va
+     con el rango del documento, que manda más que el App Summary. */
+  function mergeReferidos(f, list, rank) {
+    var r = rank == null ? 1 : rank, hogarPdf = f.hogarPdf, items = [];
+    f.personas = f.personas || [];
+    (list || []).forEach(function (x) {
+      var item = { nombre: val(x.nombre), cobertura: false, referido: x.programa }, w = words(item.nombre);
+      /* solo el nombre de pila (la carta de elegibilidad): vale si una sola
+         persona del hogar, el titular incluido, se llama así; con varias no
+         se sabe quién es (el titular y su hijo JR) */
+      if (w.length === 1) {
+        var mismos = f.personas.filter(function (p) { return words(personaLabel(f, p))[0] === w[0]; });
+        if (mismos.length > 1) { return; }
+        if (mismos.length && mismos[0].titular) { item.titular = true; } else if (mismos.length) { item.nombre = mismos[0].nombre; }
+      }
+      items.push(item);
+    });
+    var n = mergeHousehold(f, items, r);
+    /* la lista no es el hogar entero: no dice que el hogar vino de un documento */
+    if (hogarPdf === undefined) { delete f.hogarPdf; } else { f.hogarPdf = hogarPdf; }
+    /* quien entró al hogar por este documento también guarda su rango (un
+       App Summary usado después no le vuelve a pedir cobertura) y, si entró
+       solo con el nombre de pila, toma el nombre completo del primer
+       documento que lo traiga */
+    items.forEach(function (x) {
+      var p = findMember(f, x.nombre, x.titular);
+      if (!p || !p.auto) { return; }
+      p.filled = p.filled || {};
+      ["cobertura", "referido"].forEach(function (k) { if (p.filled[k] == null) { p.filled[k] = r; } });
+      if (words(p.nombre).length === 1) { p.pila = true; }
+    });
+    return n;
   }
   function mergeHousehold(f, list, rank, weak, distintas) {
     var n = 0, r = weak ? 0 : (rank == null ? 1 : rank);
@@ -2544,7 +2610,7 @@
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
     personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, docKey: docKey,
-    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
+    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
     sobMatches: sobMatches, sobPick: sobPick, sobIdsIn: sobIdsIn,
