@@ -1438,6 +1438,14 @@
     var doc = makeDoc(String(text || ""));
     return kind === "eligibility" ? noticeDate(noticePart(doc)) : appPrintDate(doc);
   }
+  /* El año del plan que dice un App Summary ("appsummary") o una carta de
+     elegibilidad ("eligibility"), como lo llena la nota; vacío si no lo dice
+     o el texto es de otro documento */
+  function docPlanYear(text, kind) {
+    var r = extract(String(text || ""), "document.pdf", "oc");
+    var y = r && r.fields && r.fields.anio;
+    return r && r.type === (kind === "eligibility" ? "oc_elig" : "oc_app") && /^20\d{2}$/.test(y || "") ? y : "";
+  }
   var PRINT_FURNITURE = /^\s*(\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}\s*[AP]M\s+(Review your application|Revise su solicitud)\s*$|https?:\/\/\S+\s+\d+\/\d+\s*$)/i;
 
   /* Quién pide cobertura: los nombres debajo de "Applying for health
@@ -1600,16 +1608,17 @@
   }
 
   /* "beatriz.diaz@example.com"; uno mal leído por el OCR no pasa, salvo la
-     "@" leída como O, Q, © o ® delante de un correo conocido: en un email en
-     minúsculas sin "@" esa letra solo puede ser la "@" ("rodri92Ogmail.com") */
+     "@" leída como O, Q, E, © o ® delante de un correo conocido: en un email
+     en minúsculas sin "@" esa mayúscula solo puede ser la "@"
+     ("rodri92Ogmail.com", "rodri92Egmail.com") */
   var WEBMAIL = "(?:gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|ymail)\\.com";
-  var OCR_AT = new RegExp("(^|[\\s:<(])([a-z0-9][a-z0-9._%+-]*)[OQ©®](" + WEBMAIL + ")(?=$|[\\s>),;])");
+  var OCR_AT = new RegExp("(^|[\\s:<(])([a-z0-9][a-z0-9._%+-]*)[OQE©®](" + WEBMAIL + ")(?=$|[\\s>),;])");
   /* El OCR también puede meter un espacio dentro del email
      ("ana.ruiz1 86Ogmail.com"): si desde el principio de la celda cada pedazo
      tiene una letra y en cada corte hay un número a los dos lados, es un solo
      email. Una frase ("at help@…"), un teléfono o un "Apt3" delante no se
      unen. */
-  var AT_PART = new RegExp("@|[OQ©®]" + WEBMAIL);
+  var AT_PART = new RegExp("@|[OQE©®]" + WEBMAIL);
   var LOCAL_PART = /^[A-Za-z0-9._%+-]*[A-Za-z][A-Za-z0-9._%+-]*$/;
   /* El espacio puede caer justo antes de la "@" ("ana.ruiz7 Ogmail.com"). Solo
      se une si el valor empieza así: un pedazo en minúsculas y la "@" con un
@@ -1617,7 +1626,7 @@
      cortado ("@gmail.co m") o la cola de un email partido en otra celda dejan
      el campo vacío. */
   var LOWER_PART = /^[a-z0-9._%+-]*[a-z][a-z0-9._%+-]*$/;
-  var AT_WEBMAIL = new RegExp("^[@OQ©®]" + WEBMAIL + "(?=$|[>),;])");
+  var AT_WEBMAIL = new RegExp("^[@OQE©®]" + WEBMAIL + "(?=$|[>),;])");
   function joinEmail(cell, first) {
     var p = cell.split(" "), k = 0;
     while (k < p.length && !AT_PART.test(p[k])) { k++; }
@@ -2652,7 +2661,7 @@
   }
 
   var api = {
-    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText, docDate: docDate,
+    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText, docDate: docDate, docPlanYear: docPlanYear,
     TYPES: TYPES, makeDoc: makeDoc, quotePlans: quotePlans
   };
   root.QA = root.QA || {};

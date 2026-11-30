@@ -1670,12 +1670,13 @@
     $("sobDirClear").addEventListener("click", clearSobDir);
   }
 
-  /* ------------------------------------------------ nombres de antes --
-     Los App Summary y las cartas de elegibilidad guardados con solo el año
-     del plan pasan a llevar el año y el mes en que se hicieron (QA.rename).
-     Se busca en las carpetas de OC (la de cada documento, la de la línea o
-     la general) o en otra que se elija, y se muestra el nombre nuevo de cada
-     uno antes de renombrar: solo se renombra lo marcado. */
+  /* ------------------------------------------ volver al año del plan --
+     Los App Summary y las cartas de elegibilidad que la versión 1.33.15
+     renombró con el mes en que se hicieron vuelven al año del plan los del
+     Open Enrollment (QA.rename). Se busca en las carpetas de OC (la de cada
+     documento, la de la línea o la general) o en otra que se elija, y se
+     muestra el nombre nuevo de cada uno antes de renombrar: solo se renombra
+     lo marcado. */
   var REN = { rows: null, dirs: [], busy: false };
   function renameDirs() {
     var out = [];
@@ -1727,7 +1728,7 @@
       var body = el("span", "rename-body");
       body.appendChild(el("span", "rename-old", r.name));
       body.appendChild(el("span", "rename-new", r.nuevo ? "→ " + r.nuevo : "Sin nombre nuevo"));
-      body.appendChild(el("span", "rename-meta", r.where + " · " + (r.fuente === "documento" ? "fecha del documento" : "día en que se guardó")));
+      body.appendChild(el("span", "rename-meta", r.where + " · se hizo en " + r.hecho + (r.guardado ? " · se guardó en " + r.guardado : "")));
       var why = r.estado ? r.nota : r.motivo;
       if (why) { body.appendChild(el("span", "rename-why", why)); }
       row.appendChild(body);
@@ -1751,10 +1752,10 @@
     }).then(function (r) {
       REN.rows = r.rows;
       var where = r.folders === 1 ? "1 carpeta" : r.folders + " carpetas";
-      if (!r.rows.length) { renameSay("No hay archivos con el nombre de antes (" + where + ", " + r.files + " archivos)."); return; }
+      if (!r.rows.length) { renameSay("No hay App Summary ni cartas de elegibilidad con el mes en el nombre (" + where + ", " + r.files + " archivos)."); return; }
       var marked = r.rows.filter(function (x) { return x.marcar; }).length;
-      renameSay((r.rows.length === 1 ? "1 archivo" : r.rows.length + " archivos") + " con el nombre de antes en " + where + ". " +
-        (marked === r.rows.length ? "Revisa los nombres nuevos y renombra." : "Los que no están marcados dicen por qué: márcalos solo si el nombre nuevo está bien."));
+      renameSay((r.rows.length === 1 ? "1 archivo" : r.rows.length + " archivos") + " con el mes en el nombre en " + where + ". " +
+        (marked === r.rows.length ? "Revisa los nombres con el año del plan y renombra." : "Los que no están marcados dicen por qué: márcalos solo si el nombre nuevo está bien."));
     }, function (e) {
       renameSay("No se pudo leer la carpeta (" + ((e && e.name) || "error") + ").");
     }).then(function () { REN.busy = false; renderRename(); });

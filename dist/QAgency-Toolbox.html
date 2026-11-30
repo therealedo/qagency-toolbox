@@ -1780,8 +1780,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
           <p class="sign-warn" id="netDirLost" role="status" hidden></p>
           <div class="netdirs" id="netDirBox"></div>
           <div class="rename" id="renameBox" hidden>
-            <h4 class="set-sub">Nombres de antes</h4>
-            <p class="muted">Hasta la versión 1.33.14 el App Summary y la carta de elegibilidad se guardaban con solo el año del plan («Diaz, Beatriz - OC_App Summary 2027.pdf»). Ahora llevan el año y el mes en que se hicieron («… 2026 NOV.pdf»): la fecha que dice el documento o, si no la dice, el día en que se guardó. Esto busca los de antes en las carpetas de OC y sus subcarpetas, y muestra el nombre nuevo de cada uno antes de renombrar.</p>
+            <h4 class="set-sub">Volver al año del plan</h4>
+            <p class="muted">En el Open Enrollment (del 1 de noviembre al 15 de enero) el App Summary y la carta de elegibilidad llevan solo el año del plan («Diaz, Beatriz - OC_App Summary 2027.pdf»); fuera de él, el año y el mes en que se hicieron («… 2026 JUN.pdf»). La versión 1.33.15 les puso el mes a todos. Esto busca en las carpetas de OC y sus subcarpetas los que tienen el mes en el nombre, y muestra el nombre con el año del plan de cada uno antes de renombrar.</p>
             <div class="rename-actions">
               <button class="btn small" type="button" id="renameScan">Buscar en las carpetas de OC</button>
               <button class="link-btn" type="button" id="renamePick">Buscar en otra carpeta…</button>
@@ -1923,7 +1923,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 (function (root) {
   "use strict";
 
-  var VERSION = "1.33.15";
+  var VERSION = "1.33.16";
   /* De aquí la herramienta instalada lee el número de la última versión (y
      nada más). La política de seguridad de index.html solo permite esta
      dirección, y el actualizador de Windows usa el mismo repositorio. */
@@ -4976,8 +4976,9 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var base = U.parseDate(d.fecha) || U.today();
     var dates = {
       note: base,
-      /* el App Summary y la carta de elegibilidad llevan el mes en que se
-         hicieron: el que dice el documento y, si no lo dice, el de la nota */
+      /* fuera del Open Enrollment, el App Summary y la carta de elegibilidad
+         llevan el mes en que se hicieron: el que dice el documento y, si no
+         lo dice, el de la nota */
       app: U.parseDate(d.fechaApp) || base,
       elig: U.parseDate(d.fechaElig) || base,
       effective: U.parseDate(d.efectiva) || base,
@@ -4985,8 +4986,14 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       payment: U.parseDate(d.pagoFecha) || base,
       termination: U.parseDate(d.fechaTermino) || base
     };
+    /* año del plan: el del campo, si no el de la cobertura y si no el de la nota */
+    var planYear = /^\d{4}$/.test(val(d.anio)) ? val(d.anio) : dates.effective.split("/")[2];
+    /* En el Open Enrollment (una nota del 1 de noviembre al 15 de enero), el
+       App Summary y la carta de elegibilidad llevan solo el año del plan */
+    var oep = !!oepStart(base);
     return networkOf(d).map(function (n) {
-      var when = U.yearMonth(dates[n.date] || base);
+      var made = n.date === "app" || n.date === "elig";
+      var when = made && oep ? planYear : U.yearMonth(dates[n.date] || base);
       var name = who + (n.k === "plans" ? groupNames : "") + " - " + n.file.replace("{carrier}", carrier).replace("{product}", product) + " " + when + (n.suffix || "");
       return { k: n.k, label: n.label, name: U.stripAccents(name).replace(/[\\/:*?"<>|]/g, "") };
     });
@@ -5025,10 +5032,11 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     return out.length ? "_" + out.join("_") : "";
   }
 
-  /* Los nombres con que se guardan los archivos de una clase (k). El App
-     Summary y la carta de elegibilidad, cada uno con su propia fecha (la que
-     dice ese documento o, si no la dice, la de la nota), aunque haya dos en
-     la nota; dos con el mismo nombre llevan " (2)", " (3)"… */
+  /* Los nombres con que se guardan los archivos de una clase (k). Fuera del
+     Open Enrollment, el App Summary y la carta de elegibilidad, cada uno con
+     su propia fecha (la que dice ese documento o, si no la dice, la de la
+     nota), aunque haya dos en la nota; dos con el mismo nombre llevan
+     " (2)", " (3)"… */
   var OWN_DATE = { appsummary: "fechaApp", eligibility: "fechaElig" };
   function saveNames(d, k, files) {
     var seen = {};
@@ -5045,51 +5053,98 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     });
   }
 
-  /* ----------------------------------------------- nombres de antes -- */
+  /* ------------------------------------------ volver al año del plan --
+     La versión 1.33.15 le puso a todo App Summary y carta de elegibilidad el
+     mes en que se hizo, y renombró así los guardados con solo el año del
+     plan ("Diaz, Beatriz - OC_App Summary 2027.pdf" pasó a "… 2026
+     NOV.pdf"). Los de una app hecha en el Open Enrollment llevan solo el
+     año: esto les devuelve ese nombre. */
+  var MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  var MONTH_DOC = new RegExp("^(.+ - OC_)(App Summary|EligibilityNotice) (20\\d{2}) (" + MONTHS.join("|") +
+    ")((?: \\(\\d{1,3}\\))?\\.[A-Za-z0-9]{1,5})$");
 
-  /* Hasta la 1.33.14 el App Summary y la carta de elegibilidad de Obamacare
-     llevaban solo el año del plan ("Diaz, Beatriz - OC_App Summary 2027.pdf",
-     o con " (2)" si se guardaron dos). Ahora llevan el año y el mes en que
-     se hicieron ("… 2026 NOV.pdf"). */
-  var OLD_DOC = /^(.+ - OC_)(App Summary|EligibilityNotice) (20\d{2})((?: \(\d{1,3}\))?\.[A-Za-z0-9]{1,5})$/;
-  function oldDocName(name) {
-    var m = OLD_DOC.exec(String(name || ""));
-    return m ? { head: m[1], doc: m[2], kind: m[2] === "App Summary" ? "appsummary" : "eligibility", year: +m[3], tail: m[4] } : null;
+  /* "Diaz, Beatriz - OC_App Summary 2026 NOV (2).pdf" -> { head: "Diaz,
+     Beatriz - OC_", doc: "App Summary", kind: "appsummary", year: 2026,
+     month: 11, tail: " (2).pdf" }; null si el nombre no es así */
+  function monthDocName(name) {
+    var m = MONTH_DOC.exec(String(name || ""));
+    if (!m) { return null; }
+    return { head: m[1], doc: m[2], kind: m[2] === "App Summary" ? "appsummary" : "eligibility",
+      year: +m[3], month: MONTHS.indexOf(m[4]) + 1, tail: m[5] };
   }
-  /* Qué archivos renombrar. items: todos los archivos encontrados, cada uno
-     con name, path (la subcarpeta) y, los de nombre viejo, docDate (la fecha
-     que dice el documento) y fileDate (el día en que se guardó). La fecha
-     del documento manda; sin ella, la del archivo, que solo se marca si
-     puede ser de ese año del plan (de octubre del año anterior a diciembre:
-     el Open Enrollment empieza en noviembre). No se marca si en la misma
-     carpeta ya hay un archivo con el nombre nuevo, o si dos quedarían con el
-     mismo (Windows no distingue mayúsculas). Cada fila: name, path, kind,
-     nuevo, fecha, fuente ("documento" o "archivo"), motivo (por qué no se
-     marca), choque (el nombre nuevo está tomado: no se puede marcar) y
-     marcar. */
-  function planRenames(items) {
+
+  /* El año del plan de lo que se hace ese día: en el Open Enrollment, el del
+     año que empieza (el 20 de noviembre de 2026, 2027); fuera de él, el del
+     día. */
+  function planYearOn(mdy) {
+    var p = U.parseDate(mdy);
+    return p ? +(oepStart(p) || p).slice(-4) : 0;
+  }
+
+  /* 1.33.15 salió el 30 de noviembre de 2026. Donde no pudo renombrar,
+     copió, y la copia lleva como día en que se guardó el día del renombre.
+     Desde ese día, un archivo con otro mes en el nombre es una de esas
+     copias (o lo guardó 1.33.15 con la fecha del documento): ese día no dice
+     cuándo se guardó, y vale el mes del nombre. */
+  var RENAME_DAY = 20261130;
+  function ymd(mdy) { var a = mdy.split("/"); return +a[2] * 10000 + +a[0] * 100 + +a[1]; }
+
+  /* Qué vuelve al año del plan, una fila por archivo con el mes en el
+     nombre. items: { name, path (la carpeta), fileDate (el día en que se
+     guardó), docDate y docYear (la fecha y el año del plan que dice el
+     documento, si se leyeron) }. El año es el del plan del día en que se
+     guardó, el que tenía el nombre de antes (renombrar no cambia ese día);
+     sin ese día, el del mes del nombre. Se marca lo que se hizo y se guardó
+     en el Open Enrollment; lo hecho fuera ya está bien con el mes. Cuando el
+     mes del nombre y el día en que se guardó no coinciden, o el documento
+     dice otro año del plan (el de ese año, hecho en noviembre), se propone y
+     hay que revisarlo. Nunca se propone un nombre que ya tiene otro archivo
+     de la carpeta (sin mirar mayúsculas, como Windows), ni el mismo para
+     dos. Cada fila: { name, path, kind, nuevo, hecho ("2026 NOV"), guardado,
+     motivo (por qué no se marca), choque (no se puede marcar), marcar }. */
+  function planUndo(items) {
     var names = {}, rows = [];
     function key(path, name) { return String(path || "") + "/" + String(name || "").toLowerCase(); }
     (items || []).forEach(function (it) { names[key(it.path, it.name)] = true; });
     (items || []).forEach(function (it) {
-      var o = oldDocName(it.name);
+      var o = monthDocName(it.name);
       if (!o) { return; }
-      var fromDoc = U.parseDate(it.docDate), when = fromDoc || U.parseDate(it.fileDate);
-      var row = { name: it.name, path: it.path || "", kind: o.kind, nuevo: "", fecha: when, fuente: fromDoc ? "documento" : "archivo", motivo: "", choque: false, marcar: false };
+      var saved = U.parseDate(it.fileDate), doc = U.parseDate(it.docDate);
+      var docYear = /^20\d{2}$/.test(String(it.docYear || "")) ? +it.docYear : 0;
+      var hecho = o.year + " " + MONTHS[o.month - 1];
+      function sameMonth(x) { return !!x && +x.slice(0, 2) === o.month && +x.slice(-4) === o.year; }
+      if (saved && ymd(saved) >= RENAME_DAY && !sameMonth(saved)) { saved = ""; }
+      /* el día en que se hizo, si se sabe: el del documento o el día en que
+         se guardó, si son de ese mismo mes */
+      var day = [doc, saved].filter(sameMonth)[0];
+      /* en enero, el Open Enrollment llega hasta el 15 */
+      var madeOep = o.month >= 11 ? true : o.month === 1 ? (day ? +day.slice(3, 5) <= 15 : null) : false;
+      /* el plan de lo hecho ese mes: en noviembre y diciembre, el del año que
+         empieza; en enero (dentro o fuera del Open Enrollment) y el resto
+         del año, el del mismo año */
+      var madeYear = o.month >= 11 ? o.year + 1 : o.year;
+      var savedOep = saved ? !!oepStart(saved) : madeOep;
+      var year = madeOep !== null && saved && savedOep ? planYearOn(saved) : madeYear;
+      var otro = docYear && docYear !== year;
+      var row = { name: it.name, path: it.path || "", kind: o.kind, nuevo: o.head + o.doc + " " + (otro ? docYear : year) + o.tail,
+        hecho: hecho, guardado: saved ? U.yearMonth(saved) : "", motivo: "", choque: false, marcar: false };
       rows.push(row);
-      if (!when) { row.motivo = "No se sabe cuándo se hizo"; return; }
-      row.nuevo = o.head + o.doc + " " + U.yearMonth(when) + o.tail;
-      var y = +when.slice(-4), mo = +when.slice(0, 2);
-      /* el nombre tomado manda: con él no se puede renombrar, ni a mano */
       if (names[key(row.path, row.nuevo)]) {
         row.motivo = "Ya hay un archivo con el nombre nuevo"; row.choque = true;
-      } else if (!fromDoc && !(y === o.year || (y === o.year - 1 && mo >= 10))) {
-        row.motivo = "El archivo se guardó en " + U.yearMonth(when) + ", que no es del plan " + o.year + ": revísalo";
+      } else if (madeOep === null) {
+        row.motivo = "Es de enero y no se sabe si se hizo antes del 16 (Open Enrollment): revísalo";
+      } else if (!madeOep && !savedOep) {
+        row.motivo = "Se hizo en " + hecho + ", fuera del Open Enrollment: con el mes ya está bien";
+      } else if (madeOep !== savedOep) {
+        row.motivo = "Se hizo en " + hecho + " y se guardó en " + row.guardado + ": revísalo";
+      } else if (otro) {
+        row.motivo = "El documento dice el plan " + docYear + "; por el día en que se guardó sería " + year + ": revisa el año";
+      } else if (madeYear !== year) {
+        row.motivo = "Se hizo en " + hecho + " y se guardó en " + row.guardado + ": revisa el año";
       }
     });
     var dest = {};
     rows.forEach(function (r) {
-      if (!r.nuevo) { return; }
       var k = key(r.path, r.nuevo);
       (dest[k] = dest[k] || []).push(r);
     });
@@ -5512,7 +5567,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     tablaAjena: tablaAjena,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,
-    buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, saveNames: saveNames, oldDocName: oldDocName, planRenames: planRenames, warnings: warnings, cambios: cambios,
+    buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, saveNames: saveNames, monthDocName: monthDocName, planUndo: planUndo, warnings: warnings, cambios: cambios,
     autoTaskId: autoTaskId, taskById: taskById, outcomeOf: outcomeOf, lineOf: lineOf, gestionOf: gestionOf,
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
@@ -8295,6 +8350,14 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var doc = makeDoc(String(text || ""));
     return kind === "eligibility" ? noticeDate(noticePart(doc)) : appPrintDate(doc);
   }
+  /* El año del plan que dice un App Summary ("appsummary") o una carta de
+     elegibilidad ("eligibility"), como lo llena la nota; vacío si no lo dice
+     o el texto es de otro documento */
+  function docPlanYear(text, kind) {
+    var r = extract(String(text || ""), "document.pdf", "oc");
+    var y = r && r.fields && r.fields.anio;
+    return r && r.type === (kind === "eligibility" ? "oc_elig" : "oc_app") && /^20\d{2}$/.test(y || "") ? y : "";
+  }
   var PRINT_FURNITURE = /^\s*(\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}\s*[AP]M\s+(Review your application|Revise su solicitud)\s*$|https?:\/\/\S+\s+\d+\/\d+\s*$)/i;
 
   /* Quién pide cobertura: los nombres debajo de "Applying for health
@@ -8457,16 +8520,17 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   }
 
   /* "beatriz.diaz@example.com"; uno mal leído por el OCR no pasa, salvo la
-     "@" leída como O, Q, © o ® delante de un correo conocido: en un email en
-     minúsculas sin "@" esa letra solo puede ser la "@" ("rodri92Ogmail.com") */
+     "@" leída como O, Q, E, © o ® delante de un correo conocido: en un email
+     en minúsculas sin "@" esa mayúscula solo puede ser la "@"
+     ("rodri92Ogmail.com", "rodri92Egmail.com") */
   var WEBMAIL = "(?:gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|ymail)\\.com";
-  var OCR_AT = new RegExp("(^|[\\s:<(])([a-z0-9][a-z0-9._%+-]*)[OQ©®](" + WEBMAIL + ")(?=$|[\\s>),;])");
+  var OCR_AT = new RegExp("(^|[\\s:<(])([a-z0-9][a-z0-9._%+-]*)[OQE©®](" + WEBMAIL + ")(?=$|[\\s>),;])");
   /* El OCR también puede meter un espacio dentro del email
      ("ana.ruiz1 86Ogmail.com"): si desde el principio de la celda cada pedazo
      tiene una letra y en cada corte hay un número a los dos lados, es un solo
      email. Una frase ("at help@…"), un teléfono o un "Apt3" delante no se
      unen. */
-  var AT_PART = new RegExp("@|[OQ©®]" + WEBMAIL);
+  var AT_PART = new RegExp("@|[OQE©®]" + WEBMAIL);
   var LOCAL_PART = /^[A-Za-z0-9._%+-]*[A-Za-z][A-Za-z0-9._%+-]*$/;
   /* El espacio puede caer justo antes de la "@" ("ana.ruiz7 Ogmail.com"). Solo
      se une si el valor empieza así: un pedazo en minúsculas y la "@" con un
@@ -8474,7 +8538,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
      cortado ("@gmail.co m") o la cola de un email partido en otra celda dejan
      el campo vacío. */
   var LOWER_PART = /^[a-z0-9._%+-]*[a-z][a-z0-9._%+-]*$/;
-  var AT_WEBMAIL = new RegExp("^[@OQ©®]" + WEBMAIL + "(?=$|[>),;])");
+  var AT_WEBMAIL = new RegExp("^[@OQE©®]" + WEBMAIL + "(?=$|[>),;])");
   function joinEmail(cell, first) {
     var p = cell.split(" "), k = 0;
     while (k < p.length && !AT_PART.test(p[k])) { k++; }
@@ -9509,7 +9573,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   }
 
   var api = {
-    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText, docDate: docDate,
+    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText, docDate: docDate, docPlanYear: docPlanYear,
     TYPES: TYPES, makeDoc: makeDoc, quotePlans: quotePlans
   };
   root.QA = root.QA || {};
@@ -9519,17 +9583,17 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 
 </script>
 <script>
-/* Q Agency Toolbox: renombra los App Summary y las cartas de elegibilidad
-   de Obamacare guardados con el nombre de antes (solo el año del plan:
-   "Diaz, Beatriz - OC_App Summary 2027.pdf") para que lleven el año y el mes
-   en que se hicieron ("… 2026 NOV.pdf"), como los nombra ahora la sección
-   Network.
+/* Q Agency Toolbox: devuelve el año del plan a los App Summary y las cartas
+   de elegibilidad de Obamacare que la versión 1.33.15 renombró con el mes
+   en que se hicieron ("Diaz, Beatriz - OC_App Summary 2026 NOV.pdf" vuelve a
+   "… 2027.pdf"). En el Open Enrollment llevan solo el año del plan.
 
-   Busca en las carpetas que se le den y en sus subcarpetas, lee la fecha
-   que dice cada documento (o, si no la dice, el día en que se guardó el
-   archivo) y renombra, en su misma carpeta, los que el agente confirme
-   (notes.planRenames dice cuáles). Usa las carpetas del navegador (File
-   System Access); en Node se prueba con carpetas de mentira.
+   Busca en las carpetas que se le den y en sus subcarpetas los que tienen el
+   mes en el nombre, toma el día en que se guardó cada archivo (y, de los
+   PDF, la fecha y el año del plan que dice el documento) y renombra, en su
+   misma carpeta, los que el agente confirme (notes.planUndo dice cuáles y
+   con qué año). Usa las carpetas del navegador (File System Access); en Node
+   se prueba con carpetas de mentira.
 
    Nunca se pisa ni se borra un archivo ajeno: antes de renombrar se
    comprueba que el archivo es el mismo que se leyó al buscar y que nadie
@@ -9623,32 +9687,34 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     };
   }
 
-  /* Busca los archivos con el nombre de antes y propone el nombre nuevo.
-     opts.readText(file): el texto de un PDF (sin él, solo el día en que se
-     guardó); opts.onDir(where) y opts.onFile(i, n): para mostrar el avance.
-     Devuelve { rows, folders, files }: rows como notes.planRenames, cada una
-     con su archivo (handle), su carpeta (dir), dónde está (where) y cómo era
-     al leerlo (size, mtime). */
+  /* Busca los archivos con el mes en el nombre y propone el nombre con el año
+     del plan. opts.readText(file): el texto de un PDF, para la fecha y el año
+     del plan que dice (sin él, solo el día en que se guardó); opts.onDir(where) y
+     opts.onFile(i, n): para mostrar el avance. Devuelve { rows, folders,
+     files }: rows como notes.planUndo, cada una con su archivo (handle), su
+     carpeta (dir), dónde está (where) y cómo era al leerlo (size, mtime). */
   function scan(dirs, opts) {
     opts = opts || {};
     var folders = 0;
     return listFiles(dirs, function (w) { folders++; if (opts.onDir) { opts.onDir(w, folders); } }).then(function (items) {
-      var old = items.filter(function (it) { return N.oldDocName(it.name); });
+      var old = items.filter(function (it) { return N.monthDocName(it.name); });
       return later(old, function (it, i) {
         if (opts.onFile) { opts.onFile(i + 1, old.length); }
         return it.handle.getFile().then(function (file) {
           it.size = file.size; it.mtime = file.lastModified;
           it.fileDate = U.fmtDate(new Date(file.lastModified));
           if (!opts.readText || !/\.pdf$/i.test(it.name)) { return; }
+          var kind = N.monthDocName(it.name).kind;
           return opts.readText(file).then(function (text) {
-            it.docDate = X.docDate(text, N.oldDocName(it.name).kind);
+            it.docDate = X.docDate(text, kind);
+            it.docYear = X.docPlanYear(text, kind);
           }, function () { /* un PDF que no se puede leer usa el día en que se guardó */ });
         }, function () { it.gone = true; });
       }).then(function () {
         var live = items.filter(function (it) { return !it.gone; });
         var byKey = {};
         live.forEach(function (it) { byKey[it.path + "/" + it.name] = it; });
-        var rows = N.planRenames(live).map(function (r) {
+        var rows = N.planUndo(live).map(function (r) {
           var it = byKey[r.path + "/" + r.name];
           r.handle = it.handle; r.dir = it.dir; r.where = it.where; r.size = it.size; r.mtime = it.mtime;
           return r;
@@ -11871,12 +11937,13 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     $("sobDirClear").addEventListener("click", clearSobDir);
   }
 
-  /* ------------------------------------------------ nombres de antes --
-     Los App Summary y las cartas de elegibilidad guardados con solo el año
-     del plan pasan a llevar el año y el mes en que se hicieron (QA.rename).
-     Se busca en las carpetas de OC (la de cada documento, la de la línea o
-     la general) o en otra que se elija, y se muestra el nombre nuevo de cada
-     uno antes de renombrar: solo se renombra lo marcado. */
+  /* ------------------------------------------ volver al año del plan --
+     Los App Summary y las cartas de elegibilidad que la versión 1.33.15
+     renombró con el mes en que se hicieron vuelven al año del plan los del
+     Open Enrollment (QA.rename). Se busca en las carpetas de OC (la de cada
+     documento, la de la línea o la general) o en otra que se elija, y se
+     muestra el nombre nuevo de cada uno antes de renombrar: solo se renombra
+     lo marcado. */
   var REN = { rows: null, dirs: [], busy: false };
   function renameDirs() {
     var out = [];
@@ -11928,7 +11995,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       var body = el("span", "rename-body");
       body.appendChild(el("span", "rename-old", r.name));
       body.appendChild(el("span", "rename-new", r.nuevo ? "→ " + r.nuevo : "Sin nombre nuevo"));
-      body.appendChild(el("span", "rename-meta", r.where + " · " + (r.fuente === "documento" ? "fecha del documento" : "día en que se guardó")));
+      body.appendChild(el("span", "rename-meta", r.where + " · se hizo en " + r.hecho + (r.guardado ? " · se guardó en " + r.guardado : "")));
       var why = r.estado ? r.nota : r.motivo;
       if (why) { body.appendChild(el("span", "rename-why", why)); }
       row.appendChild(body);
@@ -11952,10 +12019,10 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     }).then(function (r) {
       REN.rows = r.rows;
       var where = r.folders === 1 ? "1 carpeta" : r.folders + " carpetas";
-      if (!r.rows.length) { renameSay("No hay archivos con el nombre de antes (" + where + ", " + r.files + " archivos)."); return; }
+      if (!r.rows.length) { renameSay("No hay App Summary ni cartas de elegibilidad con el mes en el nombre (" + where + ", " + r.files + " archivos)."); return; }
       var marked = r.rows.filter(function (x) { return x.marcar; }).length;
-      renameSay((r.rows.length === 1 ? "1 archivo" : r.rows.length + " archivos") + " con el nombre de antes en " + where + ". " +
-        (marked === r.rows.length ? "Revisa los nombres nuevos y renombra." : "Los que no están marcados dicen por qué: márcalos solo si el nombre nuevo está bien."));
+      renameSay((r.rows.length === 1 ? "1 archivo" : r.rows.length + " archivos") + " con el mes en el nombre en " + where + ". " +
+        (marked === r.rows.length ? "Revisa los nombres con el año del plan y renombra." : "Los que no están marcados dicen por qué: márcalos solo si el nombre nuevo está bien."));
     }, function (e) {
       renameSay("No se pudo leer la carpeta (" + ((e && e.name) || "error") + ").");
     }).then(function () { REN.busy = false; renderRename(); });

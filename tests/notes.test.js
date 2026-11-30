@@ -953,11 +953,27 @@ const cliente = { nombres: "BEATRIZ ELENA", apellidos: "DIAZ", fecha: "11/15/202
 const conCliente = (extra) => make(Object.assign({}, cliente, extra));
 const fileOf = (extra, k) => (N.buildFileNames(conCliente(extra)).find((f) => f.k === k) || {}).name;
 
-test("archivo oficial: App Summary (OC) con el mes en que se hizo", () => {
-  /* el día en que se imprimió la página; sin él, el de la nota. Nunca el año del plan */
-  assert.equal(fileOf({ line: "oc", anio: "2027", efectiva: "01/01/2027", fechaApp: "10/31/2026" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2026 OCT");
-  assert.equal(fileOf({ line: "oc", anio: "2027", efectiva: "01/01/2027" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2026 NOV");
-  assert.equal(fileOf({ line: "oc", anio: "", efectiva: "" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2026 NOV");
+/* En el Open Enrollment (una nota del 1 de noviembre al 15 de enero) el App
+   Summary y la carta de elegibilidad llevan solo el año del plan; fuera de
+   él, el año y el mes en que se hicieron. */
+test("archivo oficial: App Summary (OC) en el Open Enrollment, con el año del plan", () => {
+  /* la nota es del 15 de noviembre: aunque la página se imprimiera en octubre */
+  assert.equal(fileOf({ line: "oc", anio: "2027", efectiva: "01/01/2027", fechaApp: "10/31/2026" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2027");
+  /* sin año del plan: el de la cobertura y, si tampoco hay, el de la nota */
+  assert.equal(fileOf({ line: "oc", anio: "", efectiva: "01/01/2027" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2027");
+  assert.equal(fileOf({ line: "oc", anio: "", efectiva: "" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2026");
+  /* el Open Enrollment empieza el 1 de noviembre y llega hasta el 15 de enero */
+  assert.equal(fileOf({ line: "oc", fecha: "11/01/2026", anio: "2027", fechaApp: "11/01/2026" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2027");
+  assert.equal(fileOf({ line: "oc", fecha: "01/15/2027", anio: "2027", fechaApp: "01/15/2027" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2027");
+  assert.equal(fileOf({ line: "oc", fecha: "01/16/2027", anio: "2027", fechaApp: "01/16/2027" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2027 JAN");
+  assert.equal(fileOf({ line: "oc", fecha: "10/31/2026", anio: "2027", fechaApp: "10/31/2026" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2026 OCT");
+});
+
+test("archivo oficial: App Summary (OC) fuera del Open Enrollment, con el mes en que se hizo", () => {
+  /* el día en que se imprimió la página; sin él, el de la nota */
+  assert.equal(fileOf({ line: "oc", fecha: "06/20/2026", anio: "2026", efectiva: "07/01/2026", fechaApp: "06/18/2026" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2026 JUN");
+  assert.equal(fileOf({ line: "oc", fecha: "07/02/2026", anio: "2026", efectiva: "08/01/2026", fechaApp: "06/30/2026" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2026 JUN");
+  assert.equal(fileOf({ line: "oc", fecha: "06/20/2026", anio: "2026", efectiva: "07/01/2026" }, "appsummary"), "Diaz, Beatriz Elena - OC_App Summary 2026 JUN");
   /* el App de Medicare sigue con el mes en que empieza la cobertura */
   assert.equal(fileOf({ line: "mc", compania: "HUMANA", efectiva: "01/01/2027", fechaApp: "10/31/2026" }, "appsummary"), "Diaz, Beatriz Elena - Medicare_Humana_App 2027 JAN");
 });
@@ -967,25 +983,36 @@ test("archivo oficial: Consent (OC) con la compañía y el mes de la nota", () =
   assert.equal(fileOf({ line: "oc", outcome: "pendiente", compania: "AMBETTER" }, "consent"), "Diaz, Beatriz Elena - OC_Consent Ambetter 2026 NOV");
 });
 
-test("guardar: cada carta y App Summary con su propia fecha; dos iguales llevan (2)", () => {
-  const d = conCliente({ line: "oc", compania: "AMBETTER", anio: "2027", efectiva: "01/01/2027", fechaElig: "12/02/2026" });
+test("guardar: fuera del Open Enrollment, cada carta y App Summary con su propia fecha; dos iguales llevan (2)", () => {
+  const d = conCliente({ line: "oc", fecha: "06/20/2026", compania: "AMBETTER", anio: "2026", efectiva: "07/01/2026", fechaElig: "06/02/2026" });
   const file = (fields) => ({ res: { fields: fields } });
-  assert.deepEqual(N.saveNames(d, "eligibility", [file({ fechaElig: "11/14/2026" }), file({ fechaElig: "12/02/2026" }), file({})]), [
-    "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 NOV", "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 DEC",
+  assert.deepEqual(N.saveNames(d, "eligibility", [file({ fechaElig: "05/14/2026" }), file({ fechaElig: "06/02/2026" }), file({})]), [
+    "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 MAY", "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 JUN",
     /* sin fecha propia, la de la nota (no la de otra carta) */
-    "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 NOV (2)"
+    "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 JUN (2)"
   ]);
   /* los demás documentos, como siempre: el mismo nombre y (2), (3) */
   assert.deepEqual(N.saveNames(d, "plans", [file({}), file({})]), [
-    "Diaz, Beatriz Elena - OC_My Plans & Programs Ambetter 2027 JAN", "Diaz, Beatriz Elena - OC_My Plans & Programs Ambetter 2027 JAN (2)"
+    "Diaz, Beatriz Elena - OC_My Plans & Programs Ambetter 2026 JUL", "Diaz, Beatriz Elena - OC_My Plans & Programs Ambetter 2026 JUL (2)"
   ]);
-  assert.deepEqual(N.saveNames(d, "appsummary", [file({ fechaApp: "10/30/2026" })]), ["Diaz, Beatriz Elena - OC_App Summary 2026 OCT"]);
+  assert.deepEqual(N.saveNames(d, "appsummary", [file({ fechaApp: "05/30/2026" })]), ["Diaz, Beatriz Elena - OC_App Summary 2026 MAY"]);
 });
 
-test("archivo oficial: Eligibility letter (OC) con el mes de la carta", () => {
-  /* la fecha de la carta; sin ella, la de la nota. Nunca el año del plan */
-  assert.equal(fileOf({ line: "oc", anio: "2027", efectiva: "01/01/2027", fechaElig: "12/02/2026" }, "eligibility"), "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 DEC");
-  assert.equal(fileOf({ line: "oc", anio: "2027", efectiva: "01/01/2027" }, "eligibility"), "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 NOV");
+test("guardar: en el Open Enrollment, todas las cartas con el año del plan; dos llevan (2)", () => {
+  const d = conCliente({ line: "oc", compania: "AMBETTER", anio: "2027", efectiva: "01/01/2027", fechaElig: "12/02/2026" });
+  const file = (fields) => ({ res: { fields: fields } });
+  assert.deepEqual(N.saveNames(d, "eligibility", [file({ fechaElig: "11/14/2026" }), file({ fechaElig: "12/02/2026" }), file({})]), [
+    "Diaz, Beatriz Elena - OC_EligibilityNotice 2027", "Diaz, Beatriz Elena - OC_EligibilityNotice 2027 (2)", "Diaz, Beatriz Elena - OC_EligibilityNotice 2027 (3)"
+  ]);
+  assert.deepEqual(N.saveNames(d, "appsummary", [file({ fechaApp: "10/30/2026" })]), ["Diaz, Beatriz Elena - OC_App Summary 2027"]);
+});
+
+test("archivo oficial: Eligibility letter (OC): en el Open Enrollment el año del plan; fuera, el mes de la carta", () => {
+  assert.equal(fileOf({ line: "oc", anio: "2027", efectiva: "01/01/2027", fechaElig: "12/02/2026" }, "eligibility"), "Diaz, Beatriz Elena - OC_EligibilityNotice 2027");
+  assert.equal(fileOf({ line: "oc", anio: "2027", efectiva: "01/01/2027" }, "eligibility"), "Diaz, Beatriz Elena - OC_EligibilityNotice 2027");
+  /* fuera: la fecha de la carta; sin ella, la de la nota */
+  assert.equal(fileOf({ line: "oc", fecha: "06/20/2026", anio: "2026", efectiva: "07/01/2026", fechaElig: "06/02/2026" }, "eligibility"), "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 JUN");
+  assert.equal(fileOf({ line: "oc", fecha: "08/03/2026", anio: "2026", efectiva: "09/01/2026" }, "eligibility"), "Diaz, Beatriz Elena - OC_EligibilityNotice 2026 AUG");
   /* My Plans & Programs sigue con el mes en que empieza la cobertura */
   assert.equal(fileOf({ line: "oc", compania: "AMBETTER", anio: "2027", efectiva: "01/01/2027", fechaElig: "12/02/2026", fechaApp: "12/02/2026" }, "plans"),
     "Diaz, Beatriz Elena - OC_My Plans & Programs Ambetter 2027 JAN");
@@ -2065,8 +2092,8 @@ const nameOf = (d, k) => N.buildFileNames(d).find((f) => f.k === k).name;
 
 test("grupos: My Plans & Programs lleva al titular y el nombre de pila de cada miembro; los demás archivos, solo el titular", () => {
   assert.equal(nameOf(hijos(), "plans"), "Mendez Rivas, Rosalba_Lucia_Tomas_Pedro_Ines - OC_My Plans & Programs Ambetter 2027 JAN");
-  assert.equal(nameOf(hijos(), "appsummary"), "Mendez Rivas, Rosalba - OC_App Summary 2026 NOV");
-  assert.equal(nameOf(hijos(), "eligibility"), "Mendez Rivas, Rosalba - OC_EligibilityNotice 2026 NOV");
+  assert.equal(nameOf(hijos(), "appsummary"), "Mendez Rivas, Rosalba - OC_App Summary 2027");
+  assert.equal(nameOf(hijos(), "eligibility"), "Mendez Rivas, Rosalba - OC_EligibilityNotice 2027");
   /* la titular en su propio grupo va primero y no se repite */
   assert.equal(nameOf(madre(), "plans"), "Luna Paz, Marisol_Andres - OC_My Plans & Programs Ambetter 2027 JAN");
   /* un solo grupo (una familia junta): el nombre de siempre */
@@ -2130,11 +2157,11 @@ test("titular que no aplica con su cónyuge que sí: los documentos van a nombre
   });
   /* el apellido es el que sigue al nombre en My Plans & Programs: Kent, no "Lee Kent" */
   assert.equal(nameOf(d, "plans"), "Kent, Nora Lee - OC_My Plans & Programs FB 2027 JAN");
-  assert.equal(nameOf(d, "appsummary"), "Kent, Nora Lee - OC_App Summary 2026 NOV");
+  assert.equal(nameOf(d, "appsummary"), "Kent, Nora Lee - OC_App Summary 2027");
   assert.equal(N.buildReport(d), "Q4321 - Kent, Nora Lee - App OC FB 2027 - Call (LI)");
   /* el cónyuge que tampoco aplica no cambia nada: siguen con el titular */
   const no = Object.assign({}, d, { personas: [d.personas[0], Object.assign({}, d.personas[1], { cobertura: false })] });
-  assert.equal(nameOf(no, "appsummary"), "Alvarez, Tomas R - OC_App Summary 2026 NOV");
+  assert.equal(nameOf(no, "appsummary"), "Alvarez, Tomas R - OC_App Summary 2027");
 });
 
 test("titular que no aplica con su cónyuge que sí: el SMS y el email saludan al cónyuge", () => {
@@ -2415,11 +2442,11 @@ test("apellidos de otra persona: los de My Plans & Programs, no el único apelli
 
 test("cónyuge en lugar del titular: la inicial del segundo nombre va con el nombre; con un plan, la página dice el apellido", () => {
   const ini = conyuge("NORA L KENT");
-  assert.equal(nameOf(ini, "appsummary"), "Kent, Nora L - OC_App Summary 2026 NOV");
+  assert.equal(nameOf(ini, "appsummary"), "Kent, Nora L - OC_App Summary 2027");
   assert.deepEqual(reportNames(ini), ["Kent, Nora L"]);
   /* un solo plan: la app guarda solo cómo escribe la página a los miembros */
   const uno = conyuge("NORA LEE KENT", { grupos: [{ miembros: ["NORA KENT"] }] });
-  assert.equal(nameOf(uno, "appsummary"), "Kent, Nora Lee - OC_App Summary 2026 NOV");
+  assert.equal(nameOf(uno, "appsummary"), "Kent, Nora Lee - OC_App Summary 2027");
 });
 
 test("cónyuge en lugar del titular: Docs Submitted nombra al titular y no repite al cónyuge", () => {
