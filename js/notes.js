@@ -2255,17 +2255,27 @@
     return p ? +(oepStart(p) || p).slice(-4) : 0;
   }
 
+  /* 1.33.15 salió el 30 de noviembre de 2026. Donde no pudo renombrar,
+     copió, y la copia lleva como día en que se guardó el día del renombre.
+     Desde ese día, un archivo con otro mes en el nombre es una de esas
+     copias (o lo guardó 1.33.15 con la fecha del documento): ese día no dice
+     cuándo se guardó, y vale el mes del nombre. */
+  var RENAME_DAY = 20261130;
+  function ymd(mdy) { var a = mdy.split("/"); return +a[2] * 10000 + +a[0] * 100 + +a[1]; }
+
   /* Qué vuelve al año del plan, una fila por archivo con el mes en el
      nombre. items: { name, path (la carpeta), fileDate (el día en que se
-     guardó), docDate (el que dice el documento, si se leyó) }. El año es el
-     del plan del día en que se guardó, el que tenía el nombre de antes:
-     renombrar no cambia ese día. Se marca lo que se hizo y se guardó en el
-     Open Enrollment; lo hecho fuera ya está bien con el mes, y cuando el mes
-     del nombre y el día en que se guardó no coinciden, hay que revisarlo.
-     Nunca se propone un nombre que ya tiene otro archivo de la carpeta (sin
-     mirar mayúsculas, como Windows), ni el mismo para dos. Cada fila: { name,
-     path, kind, nuevo, hecho ("2026 NOV"), guardado, motivo (por qué no se
-     marca), choque (no se puede marcar), marcar }. */
+     guardó), docDate y docYear (la fecha y el año del plan que dice el
+     documento, si se leyeron) }. El año es el del plan del día en que se
+     guardó, el que tenía el nombre de antes (renombrar no cambia ese día);
+     sin ese día, el del mes del nombre. Se marca lo que se hizo y se guardó
+     en el Open Enrollment; lo hecho fuera ya está bien con el mes. Cuando el
+     mes del nombre y el día en que se guardó no coinciden, o el documento
+     dice otro año del plan (el de ese año, hecho en noviembre), se propone y
+     hay que revisarlo. Nunca se propone un nombre que ya tiene otro archivo
+     de la carpeta (sin mirar mayúsculas, como Windows), ni el mismo para
+     dos. Cada fila: { name, path, kind, nuevo, hecho ("2026 NOV"), guardado,
+     motivo (por qué no se marca), choque (no se puede marcar), marcar }. */
   function planUndo(items) {
     var names = {}, rows = [];
     function key(path, name) { return String(path || "") + "/" + String(name || "").toLowerCase(); }
@@ -2274,16 +2284,23 @@
       var o = monthDocName(it.name);
       if (!o) { return; }
       var saved = U.parseDate(it.fileDate), doc = U.parseDate(it.docDate);
+      var docYear = /^20\d{2}$/.test(String(it.docYear || "")) ? +it.docYear : 0;
       var hecho = o.year + " " + MONTHS[o.month - 1];
+      function sameMonth(x) { return !!x && +x.slice(0, 2) === o.month && +x.slice(-4) === o.year; }
+      if (saved && ymd(saved) >= RENAME_DAY && !sameMonth(saved)) { saved = ""; }
       /* el día en que se hizo, si se sabe: el del documento o el día en que
          se guardó, si son de ese mismo mes */
-      var day = [doc, saved].filter(function (x) { return x && +x.slice(0, 2) === o.month && +x.slice(-4) === o.year; })[0];
+      var day = [doc, saved].filter(sameMonth)[0];
       /* en enero, el Open Enrollment llega hasta el 15 */
       var madeOep = o.month >= 11 ? true : o.month === 1 ? (day ? +day.slice(3, 5) <= 15 : null) : false;
+      /* el plan de lo hecho ese mes: en noviembre y diciembre, el del año que
+         empieza; en enero (dentro o fuera del Open Enrollment) y el resto
+         del año, el del mismo año */
       var madeYear = o.month >= 11 ? o.year + 1 : o.year;
       var savedOep = saved ? !!oepStart(saved) : madeOep;
-      var year = saved && savedOep ? planYearOn(saved) : madeYear;
-      var row = { name: it.name, path: it.path || "", kind: o.kind, nuevo: o.head + o.doc + " " + year + o.tail,
+      var year = madeOep !== null && saved && savedOep ? planYearOn(saved) : madeYear;
+      var otro = docYear && docYear !== year;
+      var row = { name: it.name, path: it.path || "", kind: o.kind, nuevo: o.head + o.doc + " " + (otro ? docYear : year) + o.tail,
         hecho: hecho, guardado: saved ? U.yearMonth(saved) : "", motivo: "", choque: false, marcar: false };
       rows.push(row);
       if (names[key(row.path, row.nuevo)]) {
@@ -2294,6 +2311,8 @@
         row.motivo = "Se hizo en " + hecho + ", fuera del Open Enrollment: con el mes ya está bien";
       } else if (madeOep !== savedOep) {
         row.motivo = "Se hizo en " + hecho + " y se guardó en " + row.guardado + ": revísalo";
+      } else if (otro) {
+        row.motivo = "El documento dice el plan " + docYear + "; por el día en que se guardó sería " + year + ": revisa el año";
       } else if (madeYear !== year) {
         row.motivo = "Se hizo en " + hecho + " y se guardó en " + row.guardado + ": revisa el año";
       }

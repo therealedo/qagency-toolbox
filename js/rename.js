@@ -4,11 +4,11 @@
    "… 2027.pdf"). En el Open Enrollment llevan solo el año del plan.
 
    Busca en las carpetas que se le den y en sus subcarpetas los que tienen el
-   mes en el nombre, toma el día en que se guardó cada archivo (y, de los de
-   enero, la fecha que dice el documento) y renombra, en su misma carpeta,
-   los que el agente confirme (notes.planUndo dice cuáles y con qué año). Usa
-   las carpetas del navegador (File System Access); en Node se prueba con
-   carpetas de mentira.
+   mes en el nombre, toma el día en que se guardó cada archivo (y, de los
+   PDF, la fecha y el año del plan que dice el documento) y renombra, en su
+   misma carpeta, los que el agente confirme (notes.planUndo dice cuáles y
+   con qué año). Usa las carpetas del navegador (File System Access); en Node
+   se prueba con carpetas de mentira.
 
    Nunca se pisa ni se borra un archivo ajeno: antes de renombrar se
    comprueba que el archivo es el mismo que se leyó al buscar y que nadie
@@ -103,8 +103,8 @@
   }
 
   /* Busca los archivos con el mes en el nombre y propone el nombre con el año
-     del plan. opts.readText(file): el texto de un PDF, para el día de los de
-     enero (sin él, el día en que se guardó); opts.onDir(where) y
+     del plan. opts.readText(file): el texto de un PDF, para la fecha y el año
+     del plan que dice (sin él, solo el día en que se guardó); opts.onDir(where) y
      opts.onFile(i, n): para mostrar el avance. Devuelve { rows, folders,
      files }: rows como notes.planUndo, cada una con su archivo (handle), su
      carpeta (dir), dónde está (where) y cómo era al leerlo (size, mtime). */
@@ -118,11 +118,11 @@
         return it.handle.getFile().then(function (file) {
           it.size = file.size; it.mtime = file.lastModified;
           it.fileDate = U.fmtDate(new Date(file.lastModified));
-          /* solo en enero hace falta el día: el Open Enrollment llega hasta el 15 */
-          var o = N.monthDocName(it.name);
-          if (o.month !== 1 || !opts.readText || !/\.pdf$/i.test(it.name)) { return; }
+          if (!opts.readText || !/\.pdf$/i.test(it.name)) { return; }
+          var kind = N.monthDocName(it.name).kind;
           return opts.readText(file).then(function (text) {
-            it.docDate = X.docDate(text, o.kind);
+            it.docDate = X.docDate(text, kind);
+            it.docYear = X.docPlanYear(text, kind);
           }, function () { /* un PDF que no se puede leer usa el día en que se guardó */ });
         }, function () { it.gone = true; });
       }).then(function () {

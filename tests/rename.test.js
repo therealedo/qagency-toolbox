@@ -78,7 +78,7 @@ const readText = (file) => file.text();
 const JAN10 = "1/10/27, 9:00 AM Review your application\nApplicant information\n";
 const OLD = "Kent, Nora - OC_App Summary 2026 NOV.pdf", NEW = "Kent, Nora - OC_App Summary 2027.pdf";
 
-test("busca en las carpetas y subcarpetas los que tienen el mes en el nombre; de los de enero lee el día", async () => {
+test("busca en las carpetas y subcarpetas los que tienen el mes en el nombre y lee cada PDF", async () => {
   const read = [];
   const oc = new FakeDir("OC", [
     new FakeFile("Diaz, Beatriz - OC_EligibilityNotice 2026 DEC.pdf", "", "12/01/2026"),
@@ -106,8 +106,46 @@ test("busca en las carpetas y subcarpetas los que tienen el mes en el nombre; de
     ["NETW", "Ruiz, Ana - OC_App Summary 2026 DEC (2).pdf", "Ruiz, Ana - OC_App Summary 2027 (2).pdf", "2026 DEC", "2026 DEC", true]
   ]);
   assert.match(r.rows[1].motivo, /fuera del Open Enrollment/);
-  /* solo los de enero se leen */
-  assert.deepEqual(read, ["Diaz, Beatriz - OC_App Summary 2026 JAN.pdf", "Soto, Eva - OC_App Summary 2027 JAN.pdf"]);
+  /* se leen los PDF con el mes en el nombre, no los demás */
+  assert.deepEqual(read, ["Diaz, Beatriz - OC_EligibilityNotice 2026 DEC.pdf", "Diaz, Beatriz - OC_App Summary 2026 JAN.pdf",
+    "Soto, Eva - OC_App Summary 2027 JAN.pdf", "Kent, Nora - OC_App Summary 2026 NOV.pdf", "Luna, Ana - OC_EligibilityNotice 2025 NOV.PDF",
+    "Ruiz, Ana - OC_App Summary 2026 DEC (2).pdf"]);
+});
+
+test("el PDF que dice otro año del plan lo propone, sin marcar", async () => {
+  /* un cambio del plan 2026 hecho en noviembre: la carta dice 2026 */
+  const dir = new FakeDir("OC", [
+    new FakeFile("Ruiz, Ana - OC_EligibilityNotice 2026 NOV.pdf", fixture("OC Eligibility Notice").replace(/2027/g, "2026"), "11/25/2026"),
+    new FakeFile("Diaz, Beatriz - OC_EligibilityNotice 2026 NOV.pdf", fixture("OC Eligibility Notice"), "11/25/2026")
+  ]);
+  const { rows } = await R.scan([dir], { readText });
+  assert.deepEqual(rows.map((x) => [x.nuevo, x.marcar]), [
+    ["Ruiz, Ana - OC_EligibilityNotice 2026.pdf", false],
+    ["Diaz, Beatriz - OC_EligibilityNotice 2027.pdf", true]
+  ]);
+  assert.match(rows[0].motivo, /El documento dice el plan 2026; por el día en que se guardó sería 2027: revisa el año/);
+});
+
+test("lo que 1.33.15 copió en vez de renombrar vuelve por el mes del nombre", async () => {
+  /* la copia lleva el día del renombre (30 de noviembre de 2026) */
+  const dir = new FakeDir("OC", [
+    new FakeFile("Kent, Nora - OC_App Summary 2025 NOV.pdf", "", "11/30/2026"),
+    new FakeFile("Kent, Nora - OC_App Summary 2026 NOV.pdf", "", "11/30/2026"),
+    new FakeFile("Paz, Eva - OC_App Summary 2024 MAR.pdf", "", "12/01/2026"),
+    new FakeFile("Ruiz, Ana - OC_App Summary 2026 JAN.pdf", JAN10.replace("1/10/27", "1/10/26"), "11/30/2026")
+  ]);
+  const { rows } = await R.scan([dir], { readText });
+  assert.deepEqual(rows.map((x) => [x.nuevo, x.marcar, x.choque]), [
+    ["Kent, Nora - OC_App Summary 2026.pdf", true, false],
+    ["Kent, Nora - OC_App Summary 2027.pdf", true, false],
+    ["Paz, Eva - OC_App Summary 2024.pdf", false, false],
+    ["Ruiz, Ana - OC_App Summary 2026.pdf", true, false]
+  ]);
+  assert.match(rows[2].motivo, /fuera del Open Enrollment/);
+  const res = await R.apply(rows.filter((x) => x.marcar));
+  assert.deepEqual(res.map((x) => x.estado), ["ok", "ok", "ok"]);
+  assert.deepEqual(dir.names(), ["Kent, Nora - OC_App Summary 2026.pdf", "Kent, Nora - OC_App Summary 2027.pdf",
+    "Paz, Eva - OC_App Summary 2024 MAR.pdf", "Ruiz, Ana - OC_App Summary 2026.pdf"]);
 });
 
 test("una carpeta de OC muy adentro de la general tiene sus propios seis niveles", async () => {
@@ -262,7 +300,7 @@ test("qué vuelve al año del plan: lo hecho y guardado en el Open Enrollment, c
     { name: "E - OC_App Summary 2026 JUN.pdf", path: "0:", fileDate: "06/10/2026" },
     /* el mes del nombre y el día en que se guardó no coinciden */
     { name: "F - OC_App Summary 2026 OCT.pdf", path: "0:", fileDate: "11/02/2026" },
-    { name: "G - OC_App Summary 2026 NOV.pdf", path: "0:", fileDate: "02/10/2027" },
+    { name: "G - OC_App Summary 2025 NOV.pdf", path: "0:", fileDate: "02/10/2026" },
     { name: "H - OC_EligibilityNotice 2025 NOV.pdf", path: "0:", fileDate: "11/18/2026" },
     /* sin el día en que se guardó, el del nombre */
     { name: "I - OC_App Summary 2026 NOV.pdf", path: "0:" },
@@ -275,16 +313,41 @@ test("qué vuelve al año del plan: lo hecho y guardado en el Open Enrollment, c
     ["D - OC_EligibilityNotice 2027.pdf", false, false],
     ["E - OC_App Summary 2026.pdf", false, false],
     ["F - OC_App Summary 2027.pdf", false, false],
-    ["G - OC_App Summary 2027.pdf", false, false],
+    ["G - OC_App Summary 2026.pdf", false, false],
     ["H - OC_EligibilityNotice 2027.pdf", false, false],
     ["I - OC_App Summary 2027.pdf", true, false]
   ]);
   assert.match(rows[3].motivo, /Se hizo en 2027 JAN, fuera del Open Enrollment: con el mes ya está bien/);
   assert.match(rows[4].motivo, /Se hizo en 2026 JUN, fuera del Open Enrollment/);
   assert.match(rows[5].motivo, /Se hizo en 2026 OCT y se guardó en 2026 NOV: revísalo/);
-  assert.match(rows[6].motivo, /Se hizo en 2026 NOV y se guardó en 2027 FEB: revísalo/);
+  assert.match(rows[6].motivo, /Se hizo en 2025 NOV y se guardó en 2026 FEB: revísalo/);
   assert.match(rows[7].motivo, /Se hizo en 2025 NOV y se guardó en 2026 NOV: revisa el año/);
   assert.deepEqual([rows[0].hecho, rows[0].guardado], ["2026 NOV", "2026 NOV"]);
+});
+
+test("qué vuelve al año del plan: enero lleva su propio año aunque no se sepa el día", () => {
+  const rows = N.planUndo([
+    /* una foto de enero de 2026 guardada (antes de 1.33.15) en noviembre */
+    { name: "A - OC_App Summary 2026 JAN.jpg", path: "0:", fileDate: "11/20/2026" },
+    /* la copia de 1.33.15 */
+    { name: "B - OC_App Summary 2026 JAN.jpg", path: "0:", fileDate: "11/30/2026" }
+  ]);
+  assert.deepEqual(rows.map((r) => [r.nuevo, r.marcar]), [["A - OC_App Summary 2026.jpg", false], ["B - OC_App Summary 2026.jpg", false]]);
+  rows.forEach((r) => assert.match(r.motivo, /no se sabe si se hizo antes del 16/));
+});
+
+test("qué vuelve al año del plan: el año del plan que dice el documento manda si no coincide", () => {
+  const rows = N.planUndo([
+    { name: "A - OC_EligibilityNotice 2026 NOV.pdf", path: "0:", fileDate: "11/25/2026", docYear: "2026" },
+    { name: "B - OC_EligibilityNotice 2026 NOV.pdf", path: "0:", fileDate: "11/25/2026", docYear: "2027" },
+    /* fuera del Open Enrollment: con el mes ya está bien, aunque lo diga */
+    { name: "C - OC_EligibilityNotice 2026 JUN.pdf", path: "0:", fileDate: "06/25/2026", docYear: "2026" }
+  ]);
+  assert.deepEqual(rows.map((r) => [r.nuevo, r.marcar]), [
+    ["A - OC_EligibilityNotice 2026.pdf", false], ["B - OC_EligibilityNotice 2027.pdf", true], ["C - OC_EligibilityNotice 2026.pdf", false]
+  ]);
+  assert.match(rows[0].motivo, /dice el plan 2026/);
+  assert.match(rows[2].motivo, /fuera del Open Enrollment/);
 });
 
 test("qué vuelve al año del plan: no se pisa un archivo de la misma carpeta ni quedan dos con el mismo nombre", () => {

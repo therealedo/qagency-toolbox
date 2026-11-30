@@ -1438,6 +1438,14 @@
     var doc = makeDoc(String(text || ""));
     return kind === "eligibility" ? noticeDate(noticePart(doc)) : appPrintDate(doc);
   }
+  /* El año del plan que dice un App Summary ("appsummary") o una carta de
+     elegibilidad ("eligibility"), como lo llena la nota; vacío si no lo dice
+     o el texto es de otro documento */
+  function docPlanYear(text, kind) {
+    var r = extract(String(text || ""), "document.pdf", "oc");
+    var y = r && r.fields && r.fields.anio;
+    return r && r.type === (kind === "eligibility" ? "oc_elig" : "oc_app") && /^20\d{2}$/.test(y || "") ? y : "";
+  }
   var PRINT_FURNITURE = /^\s*(\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}\s*[AP]M\s+(Review your application|Revise su solicitud)\s*$|https?:\/\/\S+\s+\d+\/\d+\s*$)/i;
 
   /* Quién pide cobertura: los nombres debajo de "Applying for health
@@ -2653,7 +2661,7 @@
   }
 
   var api = {
-    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText, docDate: docDate,
+    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText, docDate: docDate, docPlanYear: docPlanYear,
     TYPES: TYPES, makeDoc: makeDoc, quotePlans: quotePlans
   };
   root.QA = root.QA || {};
