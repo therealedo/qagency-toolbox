@@ -1893,7 +1893,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 (function (root) {
   "use strict";
 
-  var VERSION = "1.33.12";
+  var VERSION = "1.33.13";
   /* De aquí la herramienta instalada lee el número de la última versión (y
      nada más). La política de seguridad de index.html solo permite esta
      dirección, y el actualizador de Windows usa el mismo repositorio. */
@@ -7941,15 +7941,18 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   /* Las personas del hogar del resumen de HealthCare.gov: cada una tiene su
      sección, que empieza con su nombre y el rótulo "Name". La primera que
      coincide con el contacto del hogar es el titular. */
+  var NAME_LABEL = /^\s*(Name|Nombre)\s*$/i;
   function householdPeople(doc, f) {
     var starts = [];
-    doc.lines.forEach(function (l, i) { if (/^\s*(Name|Nombre)\s*$/i.test(l)) { starts.push(i); } });
+    doc.lines.forEach(function (l, i) { if (NAME_LABEL.test(l)) { starts.push(i); } });
     var titFirst = U.stripAccents(f.nombres || "").split(" ")[0];
     var people = starts.map(function (s, k) {
       var end = k + 1 < starts.length ? starts[k + 1] - 1 : doc.lines.length;
       var lines = doc.lines.slice(s, end);
       var sec = makeDoc(lines.join("\n"));
-      var name = vName(cleanLead(lines[1] || "")) || "";
+      /* la primera línea con texto después de "Name": un salto de página
+         puede dejar una línea en blanco en medio */
+      var name = after(sec, [NAME_LABEL], vName, 1);
       var dob = after(sec, [/\bDate\s*of\s*birth\b/i, /Fecha\s*de\s*nacimiento/i], vBirth, 1);
       return { name: name, first: U.stripAccents(name.split(" ")[0]), rel: relations(lines), estatus: usStatus(sec), ingreso: annualIncome(sec), dob: dob,
                sex: after(sec, [SEX_LABEL], vSex, 1), dependiente: after(sec, [TAX_FILING], vTaxFiling, 1) };

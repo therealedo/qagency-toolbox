@@ -1012,6 +1012,18 @@ test("App Summary: cada persona del hogar con su parentesco, estatus e ingreso a
   assert.equal(r.fields.npn, "12345678");
 });
 
+/* Un salto de página justo después del rótulo «Name» (el OCR de un resumen
+   escaneado, o el PDF impreso desde el navegador con su encabezado y su
+   pie): el nombre queda después de la línea en blanco. */
+test("App Summary: una persona cuyo nombre queda en la página siguiente a «Name» sigue en el hogar, con todos sus datos", () => {
+  const base = fixture("OC App Summary Household");
+  const all = X.extract(base, "document.pdf", "oc").fields.personas;
+  for (const cut of ["\n\n", "\n\n1/16/26, 12:38 PM Review your application\n", "\nhttps://www.healthcare.gov/review 3/7\n\n"]) {
+    const t = base.replace("Name\nLuis Torres", "Name" + cut + "Luis Torres").replace("Name\nSofia Torres", "Name" + cut + "Sofia Torres");
+    assert.deepEqual(X.extract(t, "document.pdf", "oc").fields.personas, all, JSON.stringify(cut));
+  }
+});
+
 test("App Summary: sin «Estimated income next year» legible el ingreso sigue siendo el anual, no el del mes", () => {
   const text = fixture("OC App Summary Household").replace(/Estimated income next year/g, "Estimated incone next yeer");
   const r = X.extract(text, "document.pdf", "oc");
