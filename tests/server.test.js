@@ -256,16 +256,22 @@ const VIEJA = "AAAAAA-111111-AAAAAA";
 const NUEVA = "BBBBBB-222222-BBBBBB";
 const OTRA = "CCCCCC-333333-CCCCCC";
 
-function pasar({ args = [], actual = VIEJA, cuentas = [NUEVA], cerradas = [], falla = false, noCambia = false, sinAlerta = false, alertas = {}, cola = "" }) {
+function pasar({ args = [], actual = VIEJA, cuentas = [NUEVA], cerradas = [], falla = false, noCambia = false, sinAlerta = false, listaFalla = 0, alertas = {}, cola = "" }) {
   const parse = script.slice(script.indexOf("NUEVOS=0\n"), script.indexOf("\nDOCUSEAL_VERSION="));
   const alerta = script.slice(script.indexOf("# --- alerta ---"), script.indexOf("# --- fin alerta ---"));
   const paso = script.slice(script.indexOf("# --- facturacion ---"), script.indexOf("# --- fin facturacion ---"));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qa-fact-"));
   const log = path.join(dir, "gcloud.log");
+  const cuenta = path.join(dir, "listas").replace(/\\/g, "/");
   const fakes =
     "ACTUAL_FAKE='" + actual + "'\n" +
+    /* no real waiting: the pauses between retries are only logged */
+    "sleep() { echo \"sleep $*\" >> '" + log.replace(/\\/g, "/") + "'; }\n" +
     "gcloud() {\n" +
     "  echo \"$*\" >> '" + log.replace(/\\/g, "/") + "'\n" +
+    /* the first listaFalla budget lists fail, like a timeout or an API still waking up */
+    "  if [ \"$1 $2 $3\" = 'billing budgets list' ]; then n=$(( $(cat '" + cuenta + "' 2>/dev/null || echo 0) + 1 )); echo $n > '" + cuenta + "'; " +
+    "[ $n -le " + listaFalla + " ] && { echo 'UNAVAILABLE' >&2; return 1; }; fi\n" +
     "  case \"$1 $2 $3\" in\n" +
     "    'billing projects describe') case \"$*\" in *billingEnabled*) [ -n \"$ACTUAL_FAKE\" ] && echo True || echo False ;; *) [ -z \"$ACTUAL_FAKE\" ] || echo \"billingAccounts/$ACTUAL_FAKE\" ;; esac ;;\n" +
     "    'billing accounts list') for c in " + cuentas.join(" ") + "; do echo \"billingAccounts/$c\"; done ;;\n" +
@@ -277,7 +283,10 @@ function pasar({ args = [], actual = VIEJA, cuentas = [NUEVA], cerradas = [], fa
     "  esac\n" +
     "}\n";
   try {
-    const r = spawnSync("bash", ["-c", "set -euo pipefail\n" + parse + "PROJECT=p-firmas\n" + fakes + alerta + paso + (cola || "echo SIGUIO"), "x"].concat(args), { encoding: "utf8" });
+    /* from a file: on Windows a long "bash -c" command line gets cut off */
+    const prueba = path.join(dir, "prueba.sh");
+    fs.writeFileSync(prueba, "set -euo pipefail\n" + parse + "PROJECT=p-firmas\n" + fakes + alerta + paso + (cola || "echo SIGUIO") + "\n");
+    const r = spawnSync("bash", [prueba.replace(/\\/g, "/")].concat(args), { encoding: "utf8" });
     const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
     return { status: r.status, out: r.stdout + r.stderr, calls };
   } finally {
@@ -378,9 +387,34 @@ test("la alerta de gasto: quien no administra la cuenta de facturación recibe u
   /* the normal path (IT setting the API key after the move) goes on to the key and the codes */
   const r = pasar({ sinAlerta: true, actual: NUEVA, cola: "alerta_de_gasto || true\necho SIGUE_A_LA_CLAVE" });
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /No se pudo crear la alerta de gasto en la cuenta de facturacion BBBBBB-222222-BBBBBB/);
+  assert.match(r.out, /No se pudo revisar la alerta de gasto de la cuenta de facturacion BBBBBB-222222-BBBBBB/);
   assert.match(r.out, /SIGUE_A_LA_CLAVE/);
   assert.ok(script.includes("\nalerta_de_gasto || true\n"));
+});
+
+/* runs only the alert step, with the project paid by NUEVA */
+const alertaSola = (o) => pasar(Object.assign({ actual: NUEVA, cola: "if alerta_de_gasto; then echo ALERTA_OK; else echo ALERTA_FALLO; fi" }, o));
+
+test("la alerta de gasto nunca se duplica: sin poder ver las que hay, no crea otra", { skip: !hasBash && "no bash" }, function () {
+  /* the list keeps failing (no permission, or Google not answering): it tries three times, then gives up without creating */
+  let r = alertaSola({ listaFalla: 99 });
+  assert.match(r.out, /ALERTA_FALLO/);
+  assert.equal(r.calls.filter((c) => c.startsWith("billing budgets list")).length, 3);
+  assert.equal(r.calls.filter((c) => c.startsWith("sleep")).length, 2);
+  assert.deepEqual(budgets(r.calls), []);
+  assert.match(r.out, /No se crea otra para no repetirla/);
+  /* one failed list, then the existing alert shows up: nothing is created */
+  r = alertaSola({ listaFalla: 1, alertas: { [NUEVA]: "Firmas QAgency" } });
+  assert.match(r.out, /ALERTA_OK/);
+  assert.deepEqual(budgets(r.calls), []);
+  /* one failed list, then no alert: it is created once */
+  r = alertaSola({ listaFalla: 1 });
+  assert.match(r.out, /ALERTA_OK/);
+  assert.equal(budgets(r.calls).length, 1);
+  /* the list works and has no alert, but creating it fails: it says who can make it */
+  r = alertaSola({ alertas: {}, cola: "gcloud() { case \"$1 $2 $3\" in 'billing budgets create') echo DENIED >&2; return 1 ;; 'billing projects describe') echo billingAccounts/" + NUEVA + " ;; esac; }\nif alerta_de_gasto; then echo ALERTA_OK; else echo ALERTA_FALLO; fi" });
+  assert.match(r.out, /ALERTA_FALLO/);
+  assert.match(r.out, /No se pudo crear la alerta de gasto en la cuenta de facturacion BBBBBB-222222-BBBBBB/);
 });
 
 test("--pasar-facturacion va solo (o con --cuenta), y --cuenta es un número de cuenta de facturación", { skip: !hasBash && "no bash" }, function () {
