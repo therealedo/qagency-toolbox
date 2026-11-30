@@ -1067,15 +1067,20 @@
     for (var i = 0; i < doc.lines.length && h < 0; i++) { if (STATE_HEAD.test(doc.lines[i])) { h = i; } }
     if (h < 0) { return []; }
     var at = cellsAt(doc.lines[h])[1].col - 2, rows = [], cur = null;
+    /* un salto de página deja líneas en blanco: no cortan la tabla. La
+       termina la primera línea que no es de ella ("Contact us", "Learn more
+       about Medicaid"): sin estado y sin un nombre en su columna */
     for (var k = h + 1; k < doc.lines.length; k++) {
       var l = doc.lines[k];
-      if (/^\s*(Contact us|Cont[aá]ctenos)\b/i.test(l) || (!l.trim() && rows.length)) { break; }
+      if (/^\s*(Contact us|Cont[aá]ctenos)\b/i.test(l)) { break; }
       var cs = cellsAt(l).filter(function (c) { return !/^(remove|quitar|eliminar)$/i.test(c.text); });
+      if (!cs.length) { continue; }
       var name = cs.filter(function (c) { return c.col < at; }).map(function (c) { return c.text; }).join(" ");
       var status = cs.filter(function (c) { return c.col >= at; }).map(function (c) { return c.text; }).join(" ");
       if (/\b(medicaid|chip|kidcare)\b/i.test(status) && vName(name)) { cur = { name: name, status: status }; rows.push(cur); continue; }
-      if (!cur) { continue; }
-      if (WORDS_ONLY.test(name)) { cur.name += " " + name; }
+      var more = !!name && WORDS_ONLY.test(name) && !!vName(name);
+      if (!cur || (!status && !more)) { if (rows.length) { break; } continue; }
+      if (more) { cur.name += " " + name; }
       if (status) { cur.status += " " + status; }
     }
     return rows.filter(function (r) { return !STATE_DENIED.test(r.status); })

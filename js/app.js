@@ -1631,8 +1631,10 @@
       var notes = [];
       var chosen = matches.filter(function (m) { return m.key === pick; })[0];
       if (chosen && chosen.path) { notes.push("Está en la subcarpeta «" + chosen.path + "»: ábrela en la ventana de adjuntar antes de pegar."); }
-      if (matches.some(function (m) { return m.byName; })) {
+      if (matches.some(function (m) { return m.byName && !m.byCode; })) {
         notes.push("Ningún archivo trae el Plan ID " + planId + ": se buscó por el nombre del plan, que no dice el nivel de CSR. Ábrelo y revisa el % AV antes de copiar.");
+      } else if (matches.some(function (m) { return m.byCode; })) {
+        notes.push("Ningún archivo trae el Plan ID " + planId + ": se encontró por el código del plan, que es el del plan inscrito.");
       }
       if (matches.length > 1 && !hios.variant && !SOB.pick) {
         notes.push(suggest && suggest !== "01" ? "Sugerido por el ingreso del hogar frente a la línea de pobreza: revísalo con la Eligibility antes de copiar."

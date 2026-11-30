@@ -1084,6 +1084,16 @@ test("My Plans & Programs: en «Medicaid and CHIP coverage» cuenta quien va a M
   ]);
 });
 
+test("My Plans & Programs: la tabla de Medicaid termina donde empieza otro texto, y un salto de página no corta la lista", () => {
+  const base = fixture("OC My Plans & Programs Medicaid");
+  const pegado = base.replace(/(GARCIA {2,}contact you)\nContact us/, "$1\nLearn more about Medicaid\nReport a life change\nContact us");
+  assert.deepEqual(X.extract(pegado, "document.pdf", "oc").fields.referidos, [{ nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }]);
+  const salto = base.replace(/(GARCIA {2,}contact you)/, "$1\n\nAna Sandoval           Florida KidCare (CHIP) - State agency will contact you");
+  assert.deepEqual(X.extract(salto, "document.pdf", "oc").fields.referidos, [
+    { nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }, { nombre: "ANA SANDOVAL", programa: "CHIP" }
+  ]);
+});
+
 test("App Summary: sin «Estimated income next year» legible el ingreso sigue siendo el anual, no el del mes", () => {
   const text = fixture("OC App Summary Household").replace(/Estimated income next year/g, "Estimated incone next yeer");
   const r = X.extract(text, "document.pdf", "oc");

@@ -72,8 +72,12 @@
   function enTaxes(d) { return personas(d).filter(function (p) { return p.taxes; }); }
   function conCobertura(d) { return personas(d).filter(function (p) { return p.cobertura; }); }
   function names(list) { return list.length ? " (" + list.map(function (p) { return p.first; }).join(", ") + ")" : ""; }
-  /* "Leo", "Leo y Ivan", "Leo, Ivan y Noa" */
-  function lista(xs) { return xs.length > 1 ? xs.slice(0, -1).join(", ") + " y " + xs[xs.length - 1] : (xs[0] || ""); }
+  /* "Leo", "Leo y Noa", "Leo, Noa e Ivan" ("e" antes de un nombre que suena i) */
+  function lista(xs) {
+    if (xs.length < 2) { return xs[0] || ""; }
+    var last = xs[xs.length - 1];
+    return xs.slice(0, -1).join(", ") + (/^h?[ií](?![aeiouáéíóú])/i.test(last) ? " e " : " y ") + last;
+  }
   /* Quienes el MKPL envió a Medicaid o CHIP y no piden cobertura del Mercado:
      "El MKPL envió a Leo y Ivan a Medicaid y a Noa a CHIP." Si el agente le
      vuelve a pedir cobertura a alguien, la nota ya no lo manda al estado. */
@@ -1201,25 +1205,28 @@
     if (!all.length && val(d.plan)) {
       /* el nombre del plan, o su código al final ("myBlue Bronze (HSA) 2129"
          en FB/2027/HMO/2129.pdf); una palabra sin números no es un código */
-      var code = val(d.plan).split(/\s+/).pop().replace(/[()]/g, "");
-      var wants = [plainName(d.plan)].concat(/\d/.test(code) ? [plainName(code)] : []);
-      all = files.filter(function (it) { return wants.indexOf(plainName(it.name)) >= 0; })
-        .map(function (it) { return { variant: "", year: yearIn(it.name) || yearIn(it.path), byName: true, it: it }; });
+      var code = val(d.plan).split(/\s+/).pop().replace(/[()]/g, ""), byCode = /\d/.test(code) ? plainName(code) : "";
+      all = files.filter(function (it) { var n = plainName(it.name); return n === plainName(d.plan) || (byCode && n === byCode); })
+        .map(function (it) {
+          /* el código ("27M07-01C") es ese plan, nivel incluido; el nombre solo
+             ("Clarity Silver") puede ser de cualquier nivel */
+          return { variant: "", year: yearIn(it.name) || yearIn(it.path), byName: true, byCode: !!byCode && plainName(it.name) === byCode, it: it };
+        });
     }
     var year = String(planYearOf(d));
     if (all.some(function (x) { return x.year === year; })) { all = all.filter(function (x) { return !x.year || x.year === year; }); }
     if (p.variant && all.some(function (x) { return x.variant === p.variant; })) { all = all.filter(function (x) { return x.variant === p.variant; }); }
     return all.map(function (x) {
       var path = x.it.path || "";
-      return { key: (path ? path + "/" : "") + x.it.name, name: x.it.name, path: path, variant: x.variant, year: x.year, byName: !!x.byName,
-               label: x.byName ? "Por el nombre del plan" : C.CSR_VARIANTS[x.variant] || (x.variant ? "-" + x.variant : "Sin nivel") };
+      return { key: (path ? path + "/" : "") + x.it.name, name: x.it.name, path: path, variant: x.variant, year: x.year, byName: !!x.byName, byCode: !!x.byCode,
+               label: x.byCode ? "Por el código del plan" : x.byName ? "Por el nombre del plan" : C.CSR_VARIANTS[x.variant] || (x.variant ? "-" + x.variant : "Sin nivel") };
     }).sort(function (a, b) { return a.variant === b.variant ? (a.key < b.key ? -1 : 1) : (a.variant < b.variant ? -1 : 1); });
   }
   /* El archivo que se propone (su key): el nivel que traía el documento, si
      no el sugerido; con uno solo, ese, salvo una Plata hallada solo por el
      nombre, que puede ser de otro nivel. */
   function sobPick(matches, d) {
-    if (matches.length === 1) { return matches[0].byName && isSilver(d.plan) ? "" : matches[0].key; }
+    if (matches.length === 1) { return matches[0].byName && !matches[0].byCode && isSilver(d.plan) ? "" : matches[0].key; }
     var p = planHios(d), want = (p && p.variant) || csrSuggest(d);
     var hit = want && matches.filter(function (x) { return x.variant === want; })[0];
     return hit ? hit.key : "";
@@ -1341,6 +1348,11 @@
      trae nombre y apellido) y que está en los taxes y pide cobertura. */
   function confirmMember(p, name) {
     p.orig = p.orig || {};
+    /* entró solo con el nombre de pila (la carta de elegibilidad): toma el
+       nombre completo, si nadie lo cambió a mano */
+    if (p.pila && !p.titular && words(name).length > 1 && words(name)[0] === words(p.nombre)[0] && same(p.nombre, p.orig.nombre)) {
+      p.nombre = upper(name); p.orig.nombre = p.nombre; delete p.pila;
+    }
     if (!p.titular && !("nombre" in p.orig) && words(name).length > 1 && words(p.nombre).length > 1) { p.orig.nombre = upper(name); }
     if (!("taxes" in p.orig)) { p.orig.taxes = true; p.orig.cobertura = true; }
   }
@@ -1482,15 +1494,33 @@
      qué programa van. Quien todavía no está en el hogar se agrega así. Va
      con el rango del documento, que manda más que el App Summary. */
   function mergeReferidos(f, list, rank) {
-    var r = rank == null ? 1 : rank;
-    var n = mergeHousehold(f, (list || []).map(function (x) { return { nombre: x.nombre, cobertura: false, referido: x.programa }; }), r);
-    /* quien entró al hogar por este documento también guarda su rango: un
-       App Summary usado después no le vuelve a pedir cobertura */
+    var r = rank == null ? 1 : rank, hogarPdf = f.hogarPdf, items = [];
+    f.personas = f.personas || [];
     (list || []).forEach(function (x) {
-      var p = findMember(f, x.nombre);
+      var item = { nombre: val(x.nombre), cobertura: false, referido: x.programa }, w = words(item.nombre);
+      /* solo el nombre de pila (la carta de elegibilidad): vale si una sola
+         persona del hogar, el titular incluido, se llama así; con varias no
+         se sabe quién es (el titular y su hijo JR) */
+      if (w.length === 1) {
+        var mismos = f.personas.filter(function (p) { return words(personaLabel(f, p))[0] === w[0]; });
+        if (mismos.length > 1) { return; }
+        if (mismos.length && mismos[0].titular) { item.titular = true; } else if (mismos.length) { item.nombre = mismos[0].nombre; }
+      }
+      items.push(item);
+    });
+    var n = mergeHousehold(f, items, r);
+    /* la lista no es el hogar entero: no dice que el hogar vino de un documento */
+    if (hogarPdf === undefined) { delete f.hogarPdf; } else { f.hogarPdf = hogarPdf; }
+    /* quien entró al hogar por este documento también guarda su rango (un
+       App Summary usado después no le vuelve a pedir cobertura) y, si entró
+       solo con el nombre de pila, toma el nombre completo del primer
+       documento que lo traiga */
+    items.forEach(function (x) {
+      var p = findMember(f, x.nombre, x.titular);
       if (!p || !p.auto) { return; }
       p.filled = p.filled || {};
       ["cobertura", "referido"].forEach(function (k) { if (p.filled[k] == null) { p.filled[k] = r; } });
+      if (words(p.nombre).length === 1) { p.pila = true; }
     });
     return n;
   }
