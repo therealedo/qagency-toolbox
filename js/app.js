@@ -127,6 +127,8 @@
     base: {},      /* valor que trajo un documento, para saber qué cambió */
     files: [],
     edited: freshEdited(),
+    /* lo de cada pestaña de producto que no está abierta (N.swapLine) */
+    stash: {},
     /* la hora ya se puso: "doc" con el primer documento, "user" a mano */
     horaFrom: "",
     /* campos de MUST_CHOOSE que el agente ya eligió o confirmó; también el
@@ -1357,7 +1359,8 @@
     }
     toast("No se pudo guardar en la carpeta del Network. Revisa el permiso o elige la carpeta otra vez en Ajustes.");
   }
-  function savableFiles(k) { return N.savableFiles(S.files, k); }
+  /* los documentos de otra línea se guardan desde su pestaña, con sus nombres */
+  function savableFiles(k) { return N.savableFiles(S.files, k, S.line); }
   function savableKeys() {
     if (!canSave) { return []; }
     return N.networkOf(data()).map(function (n) { return n.k; }).filter(function (k) { return savableFiles(k).length; });
@@ -1385,9 +1388,9 @@
       });
     });
     if (!jobs.length) { return; }
-    /* el caso que se está guardando: si empieza otra nota antes de terminar,
-       las casillas son las de este, no las de la nueva */
-    var caso = S.f, linea = S.line;
+    /* el caso que se está guardando: si empieza otra nota, o se abre otra
+       pestaña, antes de terminar, las casillas son las de este */
+    var caso = S.f, linea = S.line, net = S.f.net;
     /* cada archivo va a la carpeta de su clase (o de la línea, o la general).
        Primero se piden todos los permisos y después se escribe: así el aviso
        de permiso llega mientras dura el clic, y si una carpeta necesita otro
@@ -1401,7 +1404,7 @@
       return jobs.reduce(function (p, job) {
         return p.then(function (saved) {
           return writeOne(dirOf(job), job)
-            .then(function (ok) { if (ok) { caso.net[job.k] = true; saved.push(job.name); } return saved; });
+            .then(function (ok) { if (ok) { net[job.k] = true; saved.push(job.name); } return saved; });
         });
       }, Promise.resolve([]));
     }).then(function (saved) {
@@ -1857,19 +1860,15 @@
 
   function setLine(line) {
     if (!C.LINES[line] || line === S.line) { return; }
-    var keep = S.outcome;
-    S.line = line;
-    settings.line = line; saveSettings();
-    var same = L().outcomes.filter(function (o) { return o.id === keep; })[0];
-    S.outcome = same ? same.id : L().outcomes[0].id;
-    S.f.gestion = "";
-    S.f.taskId = "";
-    S.outcomeBase = null; S.lineBase = ""; delete S.chosen.gestionCancel;
+    /* cada producto con lo suyo: lo de esta pestaña se guarda y se pone lo
+       de la otra (vacío si no se abrió) */
+    swapProduct(line);
+    S.lineBase = "";
     /* cada línea tiene su lista oficial de compañías */
     syncCarrierChoice();
     afterOutcomeChange();
     autoOpenNext = true;
-    renderPicker(); syncInputs(); refresh();
+    renderFiles(); renderNetwork(); renderPicker(); syncInputs(); refresh();
   }
 
   function setOutcome(id) {
@@ -1936,7 +1935,9 @@
 
   function hasClientData() {
     return ["nombres", "apellidos", "plan", "compania", "mbi", "appId", "notas", "pendiente", "codigoQ"]
-      .some(function (k) { return U.collapse(S.f[k]); });
+      .some(function (k) { return U.collapse(S.f[k]); }) ||
+      /* lo de otra pestaña de producto también es de la nota */
+      Object.keys(S.stash).some(function (l) { return ["plan", "compania", "prima"].some(function (k) { return U.collapse(S.stash[l].f[k]); }); });
   }
 
   function isMoney(k) { return FIELD[k] && FIELD[k].type === "money"; }
@@ -3128,21 +3129,52 @@
   var RANK = { oc_plans: 3, mc_app: 3, supp_app: 3, oc_elig: 2, pay: 2, oc_app: 1, oc_docs: 1, oc_quote: 1, mc_soa: 1, supp_card: 1 };
 
   /* Campos del producto: la compañía, el plan y el pago son de una línea.
-     Cuando un documento cambia de línea (un dental después de un Obamacare)
-     se vacían para que no pasen al producto nuevo. */
+     Cada pestaña guarda los suyos: al cambiar de línea, con un clic o porque
+     un documento la cambia (un dental después de un Obamacare), los del
+     producto de antes no pasan al nuevo, y al volver están otra vez. */
   var PRODUCT_KEYS = FIELDS.filter(function (F) { return F.g === "plan" || F.g === "pago"; }).map(key);
+  /* lo de cada pestaña: el producto, el proceso, el task y el número de la
+     aplicación */
+  var TAB_KEYS = PRODUCT_KEYS.concat(["gestion", "taskId", "appId"]);
 
-  function switchLine(line) {
-    S.line = line; settings.line = line; saveSettings();
+  /* Pone la pestaña de otra línea con lo suyo (N.swapLine): compañía, plan,
+     prima, pago, proceso y resultado, casillas del Network y los textos
+     editados a mano. Una pestaña que no se abrió empieza vacía: el resultado
+     sigue si la línea lo tiene, y el proceso y el task empiezan de nuevo.
+     Devuelve lo que se puso, o null. */
+  function swapProduct(to) {
+    var from = S.line;
+    var snap = N.swapLine(S, S.stash, from, to, TAB_KEYS, freshFields());
+    var left = S.stash[from];
+    left.edited = S.edited; left.texts = {};
+    Object.keys(S.edited).forEach(function (k) { if (S.edited[k] && OUT[k]) { left.texts[k] = $(OUT[k]).value; } });
+    left.outcome = S.outcome; left.outcomeBase = S.outcomeBase;
+    left.chosenOutcome = S.chosen.outcome; left.gestionCancel = S.chosen.gestionCancel;
+    S.edited = snap && snap.edited ? snap.edited : freshEdited();
+    if (snap && snap.texts) { Object.keys(snap.texts).forEach(function (k) { $(OUT[k]).value = snap.texts[k]; }); }
+    S.line = to; settings.line = to; saveSettings();
+    if (snap) {
+      S.outcome = snap.outcome; S.outcomeBase = snap.outcomeBase || null;
+      setChosen("outcome", snap.chosenOutcome); setChosen("gestionCancel", snap.gestionCancel);
+    } else {
+      fitOutcome(); S.outcomeBase = null;
+      delete S.chosen.outcome; delete S.chosen.gestionCancel;
+      S.f.gestion = ""; S.f.taskId = "";
+    }
+    return snap;
+  }
+  function setChosen(k, v) { if (v === undefined) { delete S.chosen[k]; } else { S.chosen[k] = v; } }
+  /* el resultado sigue si la otra línea lo tiene; si no, el primero */
+  function fitOutcome() {
     var same = L().outcomes.filter(function (o) { return o.id === S.outcome; })[0];
     S.outcome = same ? same.id : L().outcomes[0].id;
-    S.f.gestion = ""; S.f.taskId = "";
-    delete S.chosen.gestionCancel;
-    var fresh = freshFields();
-    PRODUCT_KEYS.forEach(function (k) { resetField(k, fresh); delete S.base[k]; });
-    /* lo que los documentos marcaron o agregaron era de la otra línea: las
-       casillas del Network y las personas del hogar que trajo un documento */
-    S.f.net = {};
+  }
+  /* un documento que llenó datos de su línea, usado y no apartado */
+  function lined(f) { return !f.held && !!f.res && !!f.res.line && f.res.count > 0; }
+
+  function switchLine(line) {
+    swapProduct(line);
+    /* las personas del hogar que trajo un documento eran de la otra línea */
     S.f.personas = S.f.personas.filter(function (p) { return p.titular || !p.auto; });
     S.f.personas.forEach(unfillPersona);
     S.f.hogarPdf = false;
@@ -3162,6 +3194,35 @@
     return { nombres: f.nombres, apellidos: f.apellidos, compania: f.compania, confirmacion: f.confirmacion, appId: f.appId, poliza: f.poliza, personas: f.personas };
   }
 
+  /* La gente de los documentos ya usados del caso (no apartados): su
+     titular, sus personas y sus miembros. Con el apellido del caso, un
+     documento de uno de ellos no es de otro cliente (el App Summary a nombre
+     del cónyuge). */
+  function knownNames(except) {
+    var out = [];
+    S.files.forEach(function (f) {
+      if (f === except || f.held || !f.seq || !f.res || !f.res.fields) { return; }
+      var d = f.res.fields;
+      if (U.collapse(d.nombres) && U.collapse(d.apellidos)) { out.push(U.collapse(d.nombres + " " + d.apellidos)); }
+      (d.personas || []).forEach(function (p) { if (U.collapse(p.nombre)) { out.push(U.collapse(p.nombre)); } });
+      U.parseList(d.miembros).forEach(function (m) { out.push(m); });
+    });
+    return out;
+  }
+
+  /* Un documento sin línea propia que pasa a la línea nueva cuando un
+     documento la cambia: el que no se usó (apartado), o el que se usó en una
+     pestaña sin producto propio, es decir sin su aplicación ni compañía, plan
+     o prima escritos a mano (un recibo soltado antes que su aplicación). */
+  function huerfano(f) {
+    if (!f.res || f.res.line || N.homeLine(f.res)) { return false; }
+    var l = f.lineFor;
+    if (!l || l === S.line) { return true; }
+    if (S.files.some(function (x) { return lined(x) && x.res.line === l; })) { return false; }
+    var snap = S.stash[l];
+    return !snap || !["compania", "plan", "prima"].some(function (k) { return U.collapse(snap.f[k]) && snap.auto[k] !== true; });
+  }
+
   /* Usa un documento leído: si no coincide con el caso (otro cliente, otra
      compañía u otro número) se aparta con un aviso y no se usa, salvo que el
      agente pida usarlo igual. */
@@ -3169,39 +3230,80 @@
   var quietos = [];
   function useFile(entry) {
     if (quietos.indexOf(entry) >= 0) { return; }
+    var before = entry.held;
     delete entry.held; delete entry.pushes;
     entry.applied = 0;
     if (!entry.res) { return; }
-    /* un documento sin línea propia (un recibo de pago) se lee para la
-       línea en la que está la nota */
-    if (!entry.res.line && entry.text != null && entry.readFor !== S.line) { readEntry(entry); }
-    var why = entry.force ? [] : N.docConflicts(caseIdentity(), S.line, entry.res);
-    if (why.length) { entry.held = why; return; }
+    /* la línea en la que se usa: la del documento, si aportó datos; uno sin
+       línea propia, la suya (el consentimiento es de Obamacare), o la de la
+       pestaña en la que se usó o se soltó, y se lee para esa línea */
+    var own = entry.res.line && entry.res.count > 0 ? entry.res.line : "";
+    var target = own || (entry.res.line ? S.line : N.homeLine(entry.res) || entry.lineFor || entry.dropLine || S.line);
+    if (!entry.res.line && entry.text != null && entry.readFor !== target) { readEntry(entry, target); }
+    /* se compara con lo de esa pestaña. El de otro cliente sigue apartado si
+       el caso se quedó sin nombre con qué compararlo: no pasa a ser el caso
+       sin «Usar igual» */
+    var who = target === S.line ? caseIdentity() : N.lineIdentity(S.f, S.stash[target]);
+    who.conocidos = knownNames(entry);
+    var why = entry.force ? [] : N.keepOtherClient(before, N.docConflicts(who, target, entry.res, entry.carrier), who);
+    if (why.length) { entry.held = why; delete entry.lineFor; return; }
+    var lineBefore = S.line, hogarBefore = hogarFirma();
     if (!entry.seq) { entry.seq = ++S.seq; }
-    var lineBefore = S.line, outcomeBefore = S.outcome, gestionBefore = S.f.gestion;
-    entry.applied = applyExtraction(entry.res);
+    /* uno sin línea propia se usa en su pestaña sin cambiar la que se ve */
+    var away = "";
+    if (target !== S.line) {
+      if (own) { switchLine(target); }
+      else { away = S.line; swapProduct(target); afterOutcomeChange(); }
+    }
+    if (!entry.res.line) { entry.lineFor = S.line; }
+    entry.usedIn = S.line;
+    /* con «Usar igual», lo que el caso no tenía al pulsarlo */
+    if (entry.force && !entry.fill) { entry.fill = N.CASE_KEYS.filter(function (k) { return !U.collapse(S.f[k]); }); }
+    var outcomeBefore = S.outcome, gestionBefore = S.f.gestion;
+    entry.applied = applyExtraction(entry.res, !!entry.force, lineBefore, entry.fill);
     /* el documento cambió el resultado: se guarda a qué volver */
     var pushed = pushedOutcome(entry);
     if (pushed && S.outcome === pushed) {
       entry.pushes = true;
       if (!S.reapplying) { S.chosen.outcome = false; }
-      if (outcomeBefore !== pushed && !S.outcomeBase) {
-        var had = S.line === lineBefore || L().outcomes.some(function (o) { return o.id === outcomeBefore; });
-        S.outcomeBase = { outcome: had ? outcomeBefore : L().outcomes[0].id, gestion: gestionBefore };
-      }
+      if (outcomeBefore !== pushed && !S.outcomeBase) { S.outcomeBase = { outcome: outcomeBefore, gestion: gestionBefore }; }
     }
-    if (S.line !== lineBefore) {
+    if (away) { swapProduct(away); }
+    if (own && S.line !== lineBefore) {
       /* la línea de antes de que un documento la cambiara */
       if (!S.lineBase) { S.lineBase = lineBefore; }
-      /* los otros documentos sin línea propia se vuelven a leer y usar para
-         la línea nueva: un recibo soltado antes que su aplicación */
-      S.files.forEach(function (f) { if (f !== entry && f.res && !f.res.line) { useFile(f); } });
+      /* los otros documentos sin línea propia que no son de otra pestaña se
+         vuelven a leer y usar para la línea nueva, y lo que llenaron allá se
+         va con ellos. Al volver a usar los documentos cada uno sigue en la
+         suya */
+      if (!S.reapplying) {
+        S.files.filter(function (f) { return f !== entry && huerfano(f); }).forEach(function (f) {
+          if (f.lineFor && f.lineFor !== S.line && S.stash[f.lineFor]) { N.dropDocValues(S.stash[f.lineFor], freshFields(), [f.res.net]); }
+          delete f.lineFor; delete f.dropLine;
+          useFile(f);
+        });
+      }
     }
+    /* llegó gente a Personas del hogar o a los documentos del caso: el
+       documento del cónyuge o de un hijo soltado antes que el App Summary deja
+       de parecer de otro cliente */
+    if (!S.reapplying && hogarFirma() !== hogarBefore) { recheckOtherClients(entry); }
+  }
+  function recheckOtherClients(except) {
+    S.files.forEach(function (f) { if (f !== except && f.held && !f.force && f.held.some(N.isOtherClient)) { useFile(f); } });
+  }
+  function hogarFirma() {
+    return S.f.personas.map(function (p) { return p.titular ? "" : U.collapse(p.nombre); }).concat(knownNames()).join("|");
   }
 
-  function readEntry(entry) {
-    entry.res = X.extract(entry.text, entry.name, S.line, entry.words ? { words: entry.words } : null);
-    entry.readFor = S.line;
+  function readEntry(entry, line) {
+    line = line || S.line;
+    entry.res = X.extract(entry.text, entry.name, line, entry.words ? { words: entry.words } : null);
+    entry.readFor = line;
+    /* la compañía de un recibo se busca en la lista de la línea: releído para
+       otra, puede no encontrarla, y se recuerda la de antes */
+    var c = entry.res.type === "pay" && entry.res.fields && entry.res.fields.compania;
+    if (c) { entry.carrier = c; }
   }
 
   /* Quitar un documento deshace lo que llenó: se vacía lo que vino de
@@ -3247,36 +3349,67 @@
     /* sin documentos no queda nadie que se haya quitado de ellos */
     if (!S.files.length) { S.f.quitados = []; S.f.descartados = []; }
     /* las casillas del Network que marcó un documento se vuelven a marcar
-       solo si otro documento las marca */
-    [entry].concat(S.files).forEach(function (f) { if (f.res && f.res.net) { S.f.net[f.res.net] = false; } });
+       solo si otro documento las marca, cada pestaña con las de los
+       documentos que se usaron en ella (lo marcado a mano en otra pestaña se
+       queda, y uno que nunca se usó no marcó nada) */
+    function netOf(l) {
+      return [entry].concat(S.files).filter(function (f) { return f.usedIn === l; })
+        .map(function (f) { return f.res && f.res.net; }).filter(Boolean);
+    }
+    netOf(S.line).forEach(function (k) { S.f.net[k] = false; });
+    /* en las otras pestañas también se suelta lo de los documentos: los que
+       quedan lo vuelven a llenar al usarse otra vez */
+    Object.keys(S.stash).forEach(function (l) { N.dropDocValues(S.stash[l], freshFields(), netOf(l)); });
     /* si los documentos habían cambiado de línea y no queda ninguno de la de
        ahora, se vuelve a la de antes */
-    function lined(f) { return !f.held && !!f.res && !!f.res.line && f.res.count > 0; }
     if (S.lineBase && S.lineBase !== S.line && entry.res && entry.res.line === S.line &&
         !S.files.some(function (f) { return lined(f) && f.res.line === S.line; })) {
       switchLine(S.lineBase);
     }
     /* lo mismo con un documento que puso el resultado de la nota (una
        cotización: Pendiente; una cobertura detenida: Cancelación) si ningún
-       otro pone ese mismo: se vuelve al de antes, y los que quedan ponen el
-       suyo al usarse */
+       otro de su pestaña pone ese mismo: se vuelve al de antes, y los que
+       quedan ponen el suyo al usarse */
     var pushed = entry.pushes ? pushedOutcome(entry) : "";
-    function pushes(f) { return !f.held && !!f.pushes; }
-    /* el resultado de ahora lo puso un documento y ya ninguno lo pone */
+    function pushes(f, l) { return !f.held && !!f.pushes && f.usedIn === l; }
+    /* el resultado de una pestaña lo puso un documento y ya ninguno lo pone */
+    function backTab(t, l, outcome) {
+      if (!t || !t.outcomeBase || outcome !== t.outcome || S.files.some(function (f) { return pushes(f, l) && pushedOutcome(f) === outcome; })) { return false; }
+      t.outcome = t.outcomeBase.outcome; t.f.taskId = "";
+      if (outcome === "cancelada") { t.f.gestion = t.outcomeBase.gestion; delete t.gestionCancel; }
+      return true;
+    }
     function back(outcome) {
-      if (!S.outcomeBase || outcome !== S.outcome || S.files.some(function (f) { return pushes(f) && pushedOutcome(f) === outcome; })) { return; }
-      S.outcome = S.outcomeBase.outcome; S.f.taskId = "";
-      if (outcome === "cancelada") { S.f.gestion = S.outcomeBase.gestion; delete S.chosen.gestionCancel; }
+      var t = { outcome: S.outcome, outcomeBase: S.outcomeBase, f: S.f, gestionCancel: S.chosen.gestionCancel };
+      if (!backTab(t, S.line, outcome)) { return; }
+      S.outcome = t.outcome; setChosen("gestionCancel", t.gestionCancel);
       afterOutcomeChange();
     }
-    if (pushed) { back(pushed); }
+    if (pushed) {
+      if (entry.usedIn === S.line) { back(pushed); } else { backTab(S.stash[entry.usedIn], entry.usedIn, pushed); }
+    }
+    /* en el orden en que se usaron («Usar igual» usa uno más tarde). Los de
+       otra línea llenan su pestaña; al final la nota vuelve a la pestaña en
+       la que estaba, cada una con su resultado y su proceso */
+    var home = S.line, lineBase = S.lineBase;
     S.reapplying = true;
-    /* en el orden en que se usaron («Usar igual» usa uno más tarde) */
-    S.files.slice().sort(function (a, b) { return (a.seq || 1e9) - (b.seq || 1e9); }).forEach(function (f) { useFile(f); });
-    S.reapplying = false;
+    try {
+      S.files.slice().sort(function (a, b) { return (a.seq || 1e9) - (b.seq || 1e9); }).forEach(useFile);
+    } finally { S.reapplying = false; }
+    /* un documento del cónyuge que se usó gracias a otro que se usa después
+       (otro seq) se vuelve a revisar */
+    var firma;
+    do { firma = hogarFirma(); recheckOtherClients(null); } while (hogarFirma() !== firma);
+    if (S.line !== home) { swapProduct(home); }
+    S.lineBase = lineBase;
     /* también si al volver a usarlos el que lo ponía quedó apartado */
     if (S.outcome === "cancelada" || S.outcome === "pendiente") { back(S.outcome); }
-    if (!S.files.some(pushes)) { S.outcomeBase = null; }
+    if (!S.files.some(function (f) { return pushes(f, S.line); })) { S.outcomeBase = null; }
+    Object.keys(S.stash).forEach(function (l) {
+      var t = S.stash[l];
+      if (t.outcome === "cancelada" || t.outcome === "pendiente") { backTab(t, l, t.outcome); }
+      if (!S.files.some(function (f) { return pushes(f, l); })) { t.outcomeBase = null; }
+    });
     if (!S.files.some(lined)) { S.lineBase = ""; }
     /* lo que se vació (el proceso) vuelve a un valor válido */
     afterOutcomeChange();
@@ -3288,10 +3421,14 @@
     defaultPeople(); renderLists(); renderFiles(); renderPicker(); syncInputs(); renderNetwork(); refresh();
   }
 
-  function applyExtraction(res) {
-    var lineBefore = S.line, carrierBefore = S.f.compania;
-    /* solo se cambia de línea si el documento realmente aportó datos */
-    if (res.line && res.line !== S.line && res.count > 0) { switchLine(res.line); }
+  /* keepCase: un documento usado con «Usar igual» no cambia el cliente, la
+     compañía ni los números del caso (solo los llena si faltan) */
+  /* lineBefore: la pestaña de antes, si useFile cambió de línea por el
+     documento */
+  /* fill: con «Usar igual», los datos del caso que el documento puede llenar */
+  function applyExtraction(res, keepCase, lineBefore, fill) {
+    var carrierBefore = S.f.compania;
+    lineBefore = lineBefore || S.line;
     var rank = RANK[res.type] || 0, applied = 0;
     var fields = Object.assign({}, res.fields);
     /* el Writing ID ya no se usa (basta el NPN): si un documento lo trae, se ignora */
@@ -3328,6 +3465,7 @@
       ["compania", "plan", "prima"].forEach(function (k) { if (one[k]) { fields[k] = one[k]; } });
       delete special.planes;
     }
+    if (keepCase) { fields = N.keepCaseFields(S.f, fields, fill, PRODUCT_KEYS); }
     Object.keys(fields).forEach(function (k) {
       var v = fields[k];
       if (isMoney(k)) { v = U.parseMoney(v); }
@@ -3485,7 +3623,9 @@
     entry.text = text || "";
     var readable = entry.text.replace(/\s/g, "").length >= 40;
     if (words) { entry.words = words; }
-    readEntry(entry);
+    /* se lee para la pestaña en la que se usó o se soltó: leído para otra, un
+       recibo se quedaría con la compañía de esa otra línea */
+    readEntry(entry, entry.lineFor || entry.dropLine);
     entry.status = status || (readable ? "ok" : "scanned");
     useFile(entry);
     renderFiles();
@@ -3516,8 +3656,12 @@
     S.horaFrom = "doc";
   }
 
-  function readFile(file) {
-    var entry = { name: file.name, status: "reading", applied: 0, file: file };
+  /* drop: la pestaña en la que se soltaron ({ line }) */
+  function readFile(file, drop) {
+    /* dropLine: la pestaña en la que se soltó (un recibo se usa en ella aunque
+       se cambie de pestaña mientras se lee) */
+    var entry = { name: file.name, status: "reading", applied: 0, file: file, dropLine: drop ? drop.line : S.line };
+    if (drop) { drop.last = entry; }
     stampHora();
     S.files.push(entry);
     renderFiles();
@@ -3569,15 +3713,30 @@
     if (!all.length) { return; }
     /* el reporte del día va a su franja; lo demás es del caso en el que se
        soltó (Nueva nota empieza otra lista) */
-    var nota = S.files;
-    takeReport(all, handles).then(function (files) { if (files.length && S.files === nota) { readCaseFiles(files); } });
+    var nota = S.files, linea = S.line;
+    takeReport(all, handles).then(function (files) {
+      if (!files.length) { return; }
+      if (S.files === nota) { readCaseFiles(files, linea); } else { avisoCancelada(nota); }
+    });
   }
-  function readCaseFiles(files) {
+  /* Nueva nota mientras se leían (o se revisaba si un PDF es el reporte del
+     día) los documentos de la anterior: se avisa una vez por nota */
+  var avisada = null;
+  function avisoCancelada(nota) {
+    if (avisada === nota) { return; }
+    avisada = nota;
+    toast("Se canceló la lectura en curso: esos documentos no entran en la nota nueva.");
+  }
+  /* linea: la pestaña en la que se soltaron */
+  function readCaseFiles(files, linea) {
     if (currentView !== "nota") { setView("nota"); }
     if (starting) { showStart(false); }
     var nota = S.files, before = nota.length;
+    /* un documento de los soltados que cambia la línea se lleva a los que
+       siguen (la aplicación dental soltada con su recibo) */
+    var drop = { line: linea || S.line };
     /* con una nota nueva, lo que faltaba por leer de la anterior se deja */
-    files.reduce(function (p, f) { return p.then(function () { return S.files === nota ? readFile(f) : null; }); }, Promise.resolve())
+    files.reduce(function (p, f) { return p.then(function () { return S.files === nota ? readFile(f, drop).then(function () { if (drop.last && lined(drop.last)) { drop.line = drop.last.res.line; } }) : null; }); }, Promise.resolve())
       .then(function () {
         if (S.files !== nota) { return; }
         var added = S.files.slice(before);
@@ -4588,8 +4747,8 @@
     /* nueva nota */
     $("btnNew").addEventListener("click", function () {
       if (hasClientData() && S.dirty && !window.confirm("La nota actual no se ha copiado. ¿Empezar una nueva?")) { return; }
-      var leyendo = S.files.some(function (f) { return f.status === "reading"; });
-      S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.horaFrom = ""; S.chosen = {}; S.outcomeBase = null; S.lineBase = "";
+      var antes = S.files, leyendo = antes.some(function (f) { return f.status === "reading"; });
+      S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.stash = {}; S.horaFrom = ""; S.chosen = {}; S.outcomeBase = null; S.lineBase = "";
       $("taskId").dataset.line = "";
       S.edited = freshEdited(); S.dirty = false;
       S.outcome = L().outcomes[0].id;
@@ -4598,7 +4757,7 @@
       autoOpenNext = true;
       renderFiles(); renderPicker(); syncInputs(); refresh();
       showStart(true);
-      if (leyendo) { toast("Se canceló la lectura en curso: esos documentos no entran en la nota nueva."); }
+      if (leyendo) { avisoCancelada(antes); }
     });
 
     /* pantalla de inicio: la línea elegida o los documentos abren la nota */
@@ -4659,7 +4818,12 @@
         var gone = S.files[+b.dataset.remove];
         removeFile(gone);
         afterFilesChanged();
-        toast("Se quitó " + gone.name + " y lo que había llenado.");
+        /* el de otro cliente no pasó a ser el caso: se dice qué hacer si sí lo es */
+        var otros = U.collapse(S.f.nombres) && U.collapse(S.f.apellidos) ? [] :
+          S.files.filter(function (x) { return x.held && x.held.some(N.isOtherClient); });
+        toast("Se quitó " + gone.name + " y lo que había llenado." + (otros.length === 1
+          ? " " + otros[0].name + " sigue apartado por ser de otro cliente: si es el del caso, pulsa «Usar igual»."
+          : otros.length ? " " + otros.length + " documentos siguen apartados por ser de otro cliente: si uno es el del caso, pulsa «Usar igual»." : ""), otros.length ? 7000 : 0);
       }
       if (b.dataset.force != null) {
         var f = S.files[+b.dataset.force];
@@ -4676,16 +4840,23 @@
       var text = $("pasteText").value;
       if (text.replace(/\s/g, "").length < 40) { toast("Pega primero el texto del documento."); return; }
       if (starting) { showStart(false); }
-      var entry = { name: pasteSource ? pasteSource.name : "Texto pegado", status: "reading", applied: 0 };
+      /* sigue siendo el mismo archivo: se guarda en el Network */
+      var entry = N.rereadEntry(pasteSource);
+      if (!entry.lineFor && !entry.dropLine) { entry.dropLine = S.line; }
       /* el texto pegado reemplaza al archivo: primero se deshace lo que llenó.
          Volver a leer no libera a un apartado (sin el documento, el de otro
          cliente pasaría a ser el del caso): para eso están «Usar igual» y ✕ */
       quietos = pasteSource ? S.files.filter(function (f) { return f !== pasteSource && f.held; }) : [];
-      if (pasteSource) { removeFile(pasteSource); }
-      stampHora();
-      S.files.push(entry);
-      finishFile(entry, text);
-      quietos = [];
+      try {
+        if (pasteSource) { removeFile(pasteSource); }
+        stampHora();
+        S.files.push(entry);
+        finishFile(entry, text);
+      } catch (err) {
+        /* no se queda como si se siguiera leyendo */
+        if (entry.status === "reading") { entry.status = "error"; renderFiles(); }
+        throw err;
+      } finally { quietos = []; }
       $("dlgPaste").close();
       S.dirty = true;
       autoOpenNext = "docs";

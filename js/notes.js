@@ -1525,15 +1525,79 @@
   /* Un documento apartado (de otro cliente, otra compañía u otro número) no
      se guarda en el Network con el nombre de este caso. «Usar igual» le quita
      el aviso. */
-  function savableFiles(files, k) {
-    return (files || []).filter(function (f) { return !f.held && !!f.file && !!f.res && f.res.net === k; });
+  /* line: solo los documentos de esa línea (la pestaña en la que se está):
+     los de otra se guardan desde la suya, con sus nombres */
+  function savableFiles(files, k, line) {
+    return (files || []).filter(function (f) { return !f.held && !!f.file && !!f.res && f.res.net === k && (!line || fileLine(f) === line); });
+  }
+  /* La línea de un documento: la suya, o la de la pestaña en la que se usó
+     uno que no tiene (un recibo de pago). */
+  function fileLine(f) { return (f && f.res && (f.res.line || homeLine(f.res))) || (f && f.lineFor) || ""; }
+  /* Un documento sin línea propia que solo tiene sentido en una: el
+     consentimiento de Obamacare, aunque se suelte en otra pestaña. */
+  function homeLine(res) { return res && res.type === "consent" ? "oc" : ""; }
+
+  /* ------------------------------------------------ cada producto lo suyo --
+     Cada pestaña (Obamacare, Medicare, Suplementario) guarda su compañía,
+     plan, prima, pago (keys), con lo que dice de dónde salió cada uno, y sus
+     casillas del Network. st: { f, auto, rank, base } del caso. Al cambiar de
+     pestaña se guarda lo de la que se deja y se pone lo de la que se abre (o
+     lo de una nota nueva, fresh). Se mueven, no se copian. Devuelve lo que se
+     puso, o null si la pestaña empieza vacía. */
+  function swapLine(st, stash, from, to, keys, fresh) {
+    var snap = stash[to] || null, out = { f: {}, auto: {}, rank: {}, base: {}, net: st.f.net || {} };
+    keys.forEach(function (k) {
+      if (k in st.f) { out.f[k] = st.f[k]; }
+      ["auto", "rank", "base"].forEach(function (m) { if (k in st[m]) { out[m][k] = st[m][k]; } });
+      var src = snap ? snap.f : fresh;
+      if (k in src) { st.f[k] = src[k]; } else { delete st.f[k]; }
+      ["auto", "rank", "base"].forEach(function (m) { if (snap && k in snap[m]) { st[m][k] = snap[m][k]; } else { delete st[m][k]; } });
+    });
+    st.f.net = snap ? snap.net : {};
+    delete stash[to];
+    stash[from] = out;
+    return snap;
+  }
+  /* Al quitar un documento, las pestañas guardadas sueltan lo que llenaron
+     documentos (los que quedan lo vuelven a llenar al usarse otra vez): lo
+     escrito a mano y lo calculado se quedan. netKeys: las casillas que marcan
+     los documentos. */
+  function dropDocValues(snap, fresh, netKeys) {
+    Object.keys(snap.auto).forEach(function (k) {
+      if (snap.auto[k] !== true) { return; }
+      if (k in fresh) { snap.f[k] = fresh[k]; } else { delete snap.f[k]; }
+      delete snap.auto[k]; delete snap.rank[k];
+    });
+    snap.base = {};
+    if (Array.isArray(snap.f.planes)) { snap.f.planes = snap.f.planes.filter(function (p) { return !p.auto; }); }
+    (netKeys || []).forEach(function (k) { if (k) { snap.net[k] = false; } });
+  }
+  /* Con qué se compara un documento de otra línea: el cliente del caso y la
+     compañía y los números de esa pestaña (vacíos si no se abrió). */
+  function lineIdentity(f, snap) {
+    var p = (snap && snap.f) || {};
+    return { nombres: f.nombres, apellidos: f.apellidos, personas: f.personas, compania: val(p.compania), confirmacion: val(p.confirmacion), poliza: val(p.poliza), appId: val(p.appId) };
+  }
+  /* Volver a leer un documento (el texto corregido en «Ver texto») hace otra
+     entrada: sigue siendo el mismo archivo, que se guarda en el Network, con
+     su aviso de OCR y la compañía con que se leyó un recibo. Las posiciones
+     de las palabras ya no sirven para el texto corregido. */
+  function rereadEntry(src) {
+    var e = { name: src ? src.name : "Texto pegado", status: "reading", applied: 0 };
+    /* sigue en la pestaña en que se usó (o se soltó) */
+    ["file", "ocr", "ocrPages", "ocrTotal", "carrier", "lineFor", "dropLine"].forEach(function (k) { if (src && src[k] != null) { e[k] = src[k]; } });
+    /* el de otro cliente sigue apartado mientras el caso no tenga con qué
+       compararlo; «Usar igual» se vuelve a pedir */
+    var otro = src && !src.force ? (src.held || []).filter(isOtherClient) : [];
+    if (otro.length) { e.held = otro; }
+    return e;
   }
   /* El agente que trae el último documento del cliente (el App Summary del
      proceso anterior). El de otro cliente no cuenta; uno apartado solo por
      otro número o compañía sí: es el del año pasado. */
   function docAgent(files) {
     for (var i = (files || []).length - 1; i >= 0; i--) {
-      var ajeno = (files[i].held || []).some(function (why) { return /^otro cliente/.test(why); });
+      var ajeno = (files[i].held || []).some(isOtherClient);
       var r = !ajeno && files[i].res, f = r && r.fields;
       if (f && (f.npn || f.agente)) { return { name: f.agente || "", npn: f.npn || "" }; }
     }
@@ -2267,11 +2331,67 @@
     return first(a) === first(b);
   }
 
+  /* Mismo apellido, otro nombre de pila: hermanos, o dos clientes GARCIA. El
+     nombre de pila son las palabras antes del primer apellido que comparten
+     (así "JUAN" + "PABLO DIAZ" de splitName es JUAN PABLO). Es la misma
+     persona si el nombre corto cabe en el largo, palabra por palabra: igual,
+     o con una letra de tecleo en una palabra de 5 o más (MARIO y MARIA, LUIS y
+     LUISA son otra). null: sin nombre de pila (una inicial) no se sabe. */
+  function pilaAntes(full, comunes) {
+    var w = nameWords(full).filter(function (x) { return !SUFFIX.test(x); }), i = 0;
+    while (i < w.length && comunes.indexOf(w[i]) < 0) { i++; }
+    return w.slice(0, i);
+  }
+  /* 2: la misma palabra; 1: una letra de tecleo; 0: otra */
+  function palabraIgual(a, b) {
+    if (a === b) { return 2; }
+    if (a.replace(/[AOE]$/, "") === b.replace(/[AOE]$/, "")) { return 0; }
+    return Math.min(a.length, b.length) >= 5 && casi(a, b) ? 1 : 0;
+  }
+  /* true, false, null (no se sabe) o "casi": cabe, pero solo con una letra
+     de tecleo */
+  function mismaPila(a, b, apellidosB) {
+    var sb = nameWords(apellidosB), comunes = nameWords(a).filter(function (w) { return sb.indexOf(w) >= 0; });
+    var x = pilaAntes(a, comunes), y = pilaAntes(b, comunes);
+    if (!x.length || !y.length) { return null; }
+    var corto = x.length <= y.length ? x : y, largo = corto === x ? y : x, tecleo = false;
+    var cabe = corto.every(function (w) {
+      var m = largo.reduce(function (best, z) { return Math.max(best, palabraIgual(w, z)); }, 0);
+      if (m === 1) { tecleo = true; }
+      return m > 0;
+    });
+    return cabe && tecleo ? "casi" : cabe;
+  }
+  /* El documento es de otra persona con el apellido del caso: no es el
+     titular, ni nadie de Personas del hogar o de un documento ya usado del
+     caso (conocidos: el App Summary a nombre del cónyuge), ni nombra al
+     titular entre su gente, y si los dos tienen DOB no es el mismo (un
+     apodo: PEPE y JOSE). Un nombre que solo se parece por una letra (ANDRES y
+     ANDREA) con otro DOB también es otra persona. */
+  function otroDelApellido(f, d) {
+    var doc = fullName(d.nombres, d.apellidos), caso = fullName(f.nombres, f.apellidos);
+    var tit = (f.personas || []).filter(function (p) { return p.titular; })[0] || {};
+    var dc = U.parseDate(tit.dob), dd = U.parseDate(d.dob), otroDob = !!(dc && dd && dc !== dd);
+    var igual = mismaPila(caso, doc, d.apellidos);
+    if (igual === true || igual === null || (igual === "casi" && !otroDob)) { return false; }
+    if (igual === "casi") { return true; }
+    function cabe(r) { return r === true || r === "casi"; }
+    function suyo(n) { return val(n) && cabe(mismaPila(n, doc, d.apellidos)); }
+    if ((f.personas || []).some(function (p) { return !p.titular && suyo(p.nombre); }) || (f.conocidos || []).some(suyo)) { return false; }
+    var gente = (d.personas || []).map(function (p) { return p.nombre; }).concat((d.docs || []).map(function (x) { return x.persona; }));
+    if (gente.some(function (n) { return val(n) && cabe(mismaPila(n, caso, f.apellidos)); })) { return false; }
+    return !(dc && dd && dc === dd);
+  }
+
   var DOC_IDS = [["confirmacion", "otro App ID"], ["appId", "otro número de aplicación"], ["poliza", "otra póliza"]];
 
-  function docConflicts(f, line, res) {
+  /* seen: la compañía con que se leyó antes un recibo (que no tiene línea
+     propia). Releído para otra línea puede no encontrarla en su lista, y eso
+     no lo hace del caso. */
+  function docConflicts(f, line, res, seen) {
     var d = (res && res.fields) || {}, out = [];
     f = f || {};
+    if (res && res.type === "pay" && !val(d.compania) && val(seen)) { d = Object.assign({}, d, { compania: val(seen) }); }
     var apCase = nameWords(f.apellidos), apDoc = nameWords(d.apellidos);
     var other = apCase.length && apDoc.length ? disjoint(apCase, apDoc) : disjoint(nameWords(f.nombres), nameWords(d.nombres));
     /* My Plans & Programs de un titular que no aplica: trae solo su nombre de
@@ -2295,8 +2415,15 @@
       });
       other = disjoint(mine, nameWords(d.titularCuenta)) && (apCase.length ? disjoint(apCase.filter(function (x) { return !SUFFIX.test(x); }), sur) : disjoint(mine, all));
       if (other) { d = Object.assign({}, d, { nombres: d.titularCuenta }); }
+    } else if (!other && apCase.length && apDoc.length && (res.line || line) !== "supp" && !val(d.miembros) && otroDelApellido(f, d)) {
+      /* en Suplementario la póliza puede asegurar solo a un hijo o al cónyuge,
+         y una lista de miembros (My Plans & Programs) es de la familia */
+      other = "pila";
     }
-    if (other) { out.push("otro cliente (" + fullName(d.nombres, d.apellidos) + ", el caso es de " + fullName(f.nombres, f.apellidos) + ")"); }
+    if (other) {
+      out.push("otro cliente (" + fullName(d.nombres, d.apellidos) + ", el caso es de " + fullName(f.nombres, f.apellidos) +
+        (other === "pila" ? ", mismo apellido pero otro nombre" : "") + ")");
+    }
     var sameLine = !res.line || res.line === line;
     if (sameLine && val(f.compania) && val(d.compania) && !sameCarrier(line, f.compania, d.compania)) {
       out.push("otra compañía (" + val(d.compania) + ", el caso es de " + val(f.compania) + ")");
@@ -2307,6 +2434,35 @@
         if (a && b && a !== b) { out.push(x[1] + " (" + val(d[x[0]]) + ", el caso tiene " + val(f[x[0]]) + ")"); }
       });
     }
+    return out;
+  }
+
+  function isOtherClient(why) { return /^otro cliente/.test(why); }
+
+  /* Un documento apartado por ser de otro cliente no pasa a ser el caso solo
+     porque el caso se quedó sin nombre con qué compararlo (se quitó el
+     documento que lo llenó): sigue apartado hasta «Usar igual». before: los
+     motivos que tenía; why: los de ahora. Devuelve los motivos. */
+  function keepOtherClient(before, why, f) {
+    var prev = (before || []).filter(isOtherClient)[0];
+    f = f || {};
+    if (!prev || why.some(isOtherClient) || (val(f.nombres) && val(f.apellidos))) { return why; }
+    return why.concat(prev.replace(/, el caso es de ([^)]*)\)$/, ", el caso era de $1)"));
+  }
+
+  /* «Usar igual» usa los datos del documento, pero no cambia el cliente, la
+     compañía ni los números que el caso ya tiene: los llena solo si faltan.
+     Así los demás documentos no se guardan con el nombre de otro. fill: los
+     que faltaban al pulsar «Usar igual» (al volver a usar los documentos, el
+     del caso los vuelve a llenar). Con otra compañía en el caso tampoco
+     cambia el producto (productKeys: plan, prima, pago...). */
+  var CASE_KEYS = ["nombres", "apellidos", "compania", "confirmacion", "appId", "poliza"];
+  function keepCaseFields(f, fields, fill, productKeys) {
+    var out = Object.assign({}, fields);
+    f = f || {};
+    var otra = val(out.compania) && val(f.compania) && nameWords(out.compania).join(" ") !== nameWords(f.compania).join(" ");
+    CASE_KEYS.forEach(function (k) { if (k in out && (val(f[k]) || (fill && fill.indexOf(k) < 0))) { delete out[k]; } });
+    if (otra) { (productKeys || []).forEach(function (k) { delete out[k]; }); }
     return out;
   }
 
@@ -2378,7 +2534,8 @@
   var api = {
     changeSheet: changeSheet,
     reportLines: reportLines,
-    docConflicts: docConflicts,
+    docConflicts: docConflicts, isOtherClient: isOtherClient, keepOtherClient: keepOtherClient, keepCaseFields: keepCaseFields, rereadEntry: rereadEntry,
+    fileLine: fileLine, homeLine: homeLine, CASE_KEYS: CASE_KEYS, swapLine: swapLine, dropDocValues: dropDocValues, lineIdentity: lineIdentity,
     tablaAjena: tablaAjena,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,

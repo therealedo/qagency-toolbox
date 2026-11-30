@@ -2781,3 +2781,212 @@ test("docAgent: un documento del mismo cliente apartado por otro número sigue d
   anterior.held.unshift("otro cliente (ANA RUIZ, el caso es de BEATRIZ DIAZ)");
   assert.equal(N.docAgent([anterior]), null);
 });
+
+test("rereadEntry: volver a leer un archivo sigue pudiendo guardarse, con su OCR y su compañía", () => {
+  const src = { name: "a.pdf", file: {}, text: "texto", ocr: true, ocrPages: 2, ocrTotal: 3, carrier: "OSCAR", words: [1], force: true, seq: 4, held: ["x"] };
+  const e = N.rereadEntry(src);
+  assert.deepEqual(e, { name: "a.pdf", status: "reading", applied: 0, file: src.file, ocr: true, ocrPages: 2, ocrTotal: 3, carrier: "OSCAR" });
+  e.res = { net: "plans" };
+  assert.deepEqual(N.savableFiles([e], "plans"), [e]);
+  /* el texto pegado sin archivo sigue sin guardarse */
+  assert.deepEqual(N.rereadEntry(null), { name: "Texto pegado", status: "reading", applied: 0 });
+  assert.deepEqual(N.rereadEntry({ name: "b.txt", file: {} }), { name: "b.txt", status: "reading", applied: 0, file: {} });
+});
+
+test("keepOtherClient: quitar el documento del caso no libera a uno de otro cliente", () => {
+  const prev = ["otro cliente (JUAN PEREZ GIL, el caso es de BEATRIZ DIAZ)"];
+  const kept = ["otro cliente (JUAN PEREZ GIL, el caso era de BEATRIZ DIAZ)"];
+  const co = ["otra compañía (Humana, el caso es de UHC)"];
+  assert.deepEqual(N.keepOtherClient(prev, [], { nombres: "", apellidos: "" }), kept);
+  assert.deepEqual(N.keepOtherClient(prev, [], { nombres: "JUAN", apellidos: "" }), kept);
+  assert.deepEqual(N.keepOtherClient(prev, [], { nombres: "", apellidos: "DIAZ" }), kept);
+  /* con nombre y apellidos en el caso decide la comparación */
+  assert.deepEqual(N.keepOtherClient(prev, [], { nombres: "JUAN", apellidos: "PEREZ GIL" }), []);
+  assert.deepEqual(N.keepOtherClient(co, [], {}), []);
+  assert.deepEqual(N.keepOtherClient(undefined, [], {}), []);
+  assert.deepEqual(N.keepOtherClient(kept, [], {}), kept);
+  assert.deepEqual(N.keepOtherClient(prev, co, {}), co.concat(kept));
+  assert.deepEqual(N.keepOtherClient(prev, prev, {}), prev);
+  assert.equal(N.isOtherClient("otro cliente"), true);
+  assert.equal(N.isOtherClient("otra compañía (Humana, el caso es de UHC)"), false);
+  /* sigue sin dar el agente anterior */
+  assert.equal(N.docAgent([{ held: kept, res: { fields: { npn: "11111111" } } }]), null);
+});
+
+test("keepCaseFields: «Usar igual» no cambia el cliente, la compañía ni los números del caso", () => {
+  const doc = { nombres: "LUIS", apellidos: "PAZ", compania: "OSCAR", confirmacion: "C1", appId: "A1", poliza: "P1", prima: "$10.00" };
+  assert.deepEqual(N.keepCaseFields({ nombres: "ANA", apellidos: "RUIZ", compania: "AMBETTER", confirmacion: "C0", appId: "A0", poliza: "P0" }, doc), { prima: "$10.00" });
+  /* lo que el caso no tiene sí se llena */
+  assert.deepEqual(N.keepCaseFields({ nombres: "ANA", apellidos: "RUIZ", compania: "" }, doc), { compania: "OSCAR", confirmacion: "C1", appId: "A1", poliza: "P1", prima: "$10.00" });
+  assert.deepEqual(N.keepCaseFields({}, doc), doc);
+  assert.notEqual(N.keepCaseFields({}, doc), doc);
+});
+
+test("docConflicts: un recibo apartado recuerda la compañía con que se leyó", () => {
+  const caso = { compania: "DELTA DENTAL" };
+  const pay = { line: "", type: "pay", fields: {} };
+  assert.deepEqual(N.docConflicts(caso, "supp", pay, "AMBETTER"), ["otra compañía (AMBETTER, el caso es de DELTA DENTAL)"]);
+  assert.deepEqual(N.docConflicts(caso, "supp", pay), []);
+  /* lo que se lee ahora manda; y solo vale para recibos */
+  assert.deepEqual(N.docConflicts(caso, "supp", { line: "", type: "pay", fields: { compania: "DELTA DENTAL" } }, "AMBETTER"), []);
+  assert.deepEqual(N.docConflicts(caso, "supp", { line: "", type: "unknown", fields: {} }, "AMBETTER"), []);
+  assert.deepEqual(N.docConflicts({ compania: "AMBETTER" }, "oc", pay, "AMBETTER"), []);
+});
+
+test("docConflicts: el mismo apellido con otro nombre de pila es otro cliente", () => {
+  const caso = { nombres: "BEATRIZ", apellidos: "DIAZ", personas: [{ titular: true }] };
+  const doc = (fields, line = "oc", type = "oc_app") => ({ line, type, fields });
+  const otro = (d, c, extra = "") => "otro cliente (" + d + ", el caso es de " + c + ", mismo apellido pero otro nombre)" + extra;
+  assert.deepEqual(N.docConflicts(caso, "oc", doc({ nombres: "ROSA", apellidos: "DIAZ" })), [otro("ROSA DIAZ", "BEATRIZ DIAZ")]);
+  assert.deepEqual(N.docConflicts({ nombres: "BEATRIZ", apellidos: "DIAZ LOPEZ" }, "mc", doc({ nombres: "ELENA", apellidos: "DIAZ MORA" }, "mc", "mc_soa")), [otro("ELENA DIAZ MORA", "BEATRIZ DIAZ LOPEZ")]);
+  /* un recibo de la misma compañía: solo el otro cliente */
+  assert.deepEqual(N.docConflicts(Object.assign({ compania: "Ambetter" }, caso), "oc", doc({ nombres: "ROSA", apellidos: "DIAZ", compania: "Ambetter" }, "", "pay")), [otro("ROSA DIAZ", "BEATRIZ DIAZ")]);
+  /* otra vocal al final no es un error de tecleo */
+  assert.equal(N.docConflicts({ nombres: "MARIO", apellidos: "DIAZ" }, "oc", doc({ nombres: "MARIA", apellidos: "DIAZ" })).length, 1);
+  assert.equal(N.docConflicts({ nombres: "LUIS", apellidos: "DIAZ" }, "oc", doc({ nombres: "LUISA", apellidos: "DIAZ" })).length, 1);
+  /* un segundo nombre distinto es otra persona */
+  assert.equal(N.docConflicts({ nombres: "MARIA JOSE", apellidos: "DIAZ" }, "mc", doc({ nombres: "MARIA FERNANDA", apellidos: "DIAZ" }, "mc", "mc_soa")).length, 1);
+  assert.equal(N.docConflicts({ nombres: "JUAN CARLOS", apellidos: "DIAZ" }, "oc", doc({ nombres: "JUAN", apellidos: "PABLO DIAZ" })).length, 1);
+  /* otro DOB */
+  const jose = { nombres: "JOSE", apellidos: "DIAZ", personas: [{ titular: true, dob: "03/14/1985" }] };
+  assert.equal(N.docConflicts(jose, "oc", doc({ nombres: "PEPE", apellidos: "DIAZ", dob: "07/07/1990" })).length, 1);
+});
+
+test("docConflicts: el mismo apellido sigue siendo del caso si es alguien del hogar o el mismo nombre", () => {
+  const caso = { nombres: "BEATRIZ", apellidos: "DIAZ", personas: [{ titular: true }] };
+  const doc = (fields, line = "oc", type = "oc_app") => ({ line, type, fields });
+  const ok = (c, d, line = "oc") => assert.deepEqual(N.docConflicts(c, line, d), [], JSON.stringify(d.fields));
+  /* el cónyuge y un hijo del hogar */
+  const hogar = { nombres: "BEATRIZ", apellidos: "DIAZ", personas: [{ titular: true }, { nombre: "JUAN DIAZ", parentesco: "Cónyuge" }, { nombre: "ANA SOFIA DIAZ RUIZ", parentesco: "Hijo/a" }] };
+  ok(hogar, doc({ nombres: "JUAN", apellidos: "DIAZ" }));
+  ok(hogar, doc({ nombres: "SOFIA", apellidos: "DIAZ RUIZ" }));
+  ok(hogar, doc({ nombres: "ANA", apellidos: "RUIZ DIAZ" }));
+  /* el documento nombra al titular del caso entre su gente */
+  ok(caso, doc({ nombres: "JUAN", apellidos: "DIAZ", personas: [{ nombre: "JUAN DIAZ", titular: true }, { nombre: "BEATRIZ DIAZ", parentesco: "Cónyuge" }] }));
+  ok(caso, doc({ nombres: "JUAN", apellidos: "DIAZ", docs: [{ cat: "income", persona: "BEATRIZ DIAZ" }] }));
+  /* una lista de miembros (My Plans & Programs) es de la familia: solo los hijos también */
+  ok(caso, doc({ nombres: "LUIS", apellidos: "DIAZ", miembros: "LUIS DIAZ\nBEATRIZ DIAZ" }, "oc", "oc_plans"));
+  ok({ nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true }] }, doc({ nombres: "BRUNO", apellidos: "PARDO", miembros: "BRUNO PARDO\nELIAN PARDO" }, "oc", "oc_plans"));
+  /* el hijo del hogar en su recibo */
+  ok({ nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true }, { nombre: "BRUNO PARDO", parentesco: "Hijo/a" }] }, doc({ nombres: "BRUNO", apellidos: "PARDO" }, "", "pay"));
+  /* un segundo nombre, una inicial, acentos y tecleo, JR */
+  ok({ nombres: "MARIA", apellidos: "DIAZ" }, doc({ nombres: "ANA", apellidos: "MARIA DIAZ" }));
+  ok({ nombres: "ANA MARIA", apellidos: "DIAZ" }, doc({ nombres: "MARIA", apellidos: "DIAZ" }));
+  ok(caso, doc({ nombres: "B", apellidos: "DIAZ" }));
+  ok(caso, doc({ nombres: "", apellidos: "DIAZ" }));
+  ok({ nombres: "BEATRIZ", apellidos: "DÍAZ" }, doc({ nombres: "BEATRIS", apellidos: "DIAZ" }));
+  ok({ nombres: "YANET", apellidos: "DIAZ" }, doc({ nombres: "YANETH", apellidos: "DIAZ" }));
+  ok({ nombres: "PEDRO", apellidos: "DIAZ JR" }, doc({ nombres: "PEDRO", apellidos: "DIAZ" }));
+  ok({ nombres: "BEATRIZ", apellidos: "DIAZ LOPEZ" }, doc({ nombres: "BEATRIZ", apellidos: "DIAZ DE MORA" }));
+  /* el mismo DOB: un apodo */
+  ok({ nombres: "JOSE", apellidos: "DIAZ", personas: [{ titular: true, dob: "03/14/1985" }] }, doc({ nombres: "PEPE", apellidos: "DIAZ", dob: "03/14/1985" }));
+  /* suplementario: la póliza puede asegurar solo a un hijo o al cónyuge */
+  const supp = doc({ nombres: "ALBA ROSA", apellidos: "MENA OCHOA", personas: [{ nombre: "ALBA ROSA MENA OCHOA", titular: true }] }, "supp", "supp_app");
+  ok({ nombres: "JULIO", apellidos: "MENA DUARTE" }, supp, "supp");
+  ok({ nombres: "JULIO", apellidos: "MENA DUARTE" }, supp, "oc");
+  ok({ nombres: "JULIO", apellidos: "MENA DUARTE" }, doc({ nombres: "ALBA", apellidos: "MENA" }, "", "pay"), "supp");
+});
+
+test("swapLine: cada pestaña de producto guarda su compañía, plan, prima, pago y casillas", () => {
+  const keys = ["compania", "plan", "prima", "pagoMonto", "planes"];
+  const fresh = () => ({ compania: "", plan: "", prima: "", pagoMonto: "", planes: [{ compania: "", plan: "", prima: "", sel: false }] });
+  const st = { f: Object.assign(fresh(), { nombres: "ANA", anio: "2027", compania: "DELTA DENTAL", plan: "PPO", prima: "$20.00", net: { app: true } }),
+    auto: { compania: true, nombres: true }, rank: { compania: 3 }, base: { compania: "DELTA DENTAL", nombres: "ANA" } };
+  const stash = {};
+  /* la pestaña nueva empieza vacía; lo del cliente no se toca */
+  assert.equal(N.swapLine(st, stash, "supp", "oc", keys, fresh()), null);
+  assert.deepEqual([st.f.compania, st.f.plan, st.f.prima, st.f.nombres, st.f.anio], ["", "", "", "ANA", "2027"]);
+  assert.deepEqual(st.f.net, {});
+  assert.deepEqual([st.auto, st.rank, st.base], [{ nombres: true }, {}, { nombres: "ANA" }]);
+  assert.deepEqual(Object.keys(stash), ["supp"]);
+  /* lo de Obamacare, y de vuelta a Suplementario */
+  st.f.compania = "AMBETTER"; st.f.prima = "$1.00"; st.f.net.appsummary = true;
+  const snap = N.swapLine(st, stash, "oc", "supp", keys, fresh());
+  assert.equal(snap.f.compania, "DELTA DENTAL");
+  assert.deepEqual([st.f.compania, st.f.plan, st.f.prima], ["DELTA DENTAL", "PPO", "$20.00"]);
+  assert.deepEqual(st.f.net, { app: true });
+  assert.deepEqual([st.auto, st.rank, st.base], [{ nombres: true, compania: true }, { compania: 3 }, { nombres: "ANA", compania: "DELTA DENTAL" }]);
+  assert.deepEqual(Object.keys(stash), ["oc"]);
+  assert.deepEqual([stash.oc.f.compania, stash.oc.f.prima, stash.oc.net], ["AMBETTER", "$1.00", { appsummary: true }]);
+  /* se mueven: lo que se cambia después no toca lo guardado */
+  st.f.planes.push({ plan: "X" });
+  assert.equal(stash.oc.f.planes.length, 1);
+});
+
+test("dropDocValues: al quitar un documento, las otras pestañas sueltan lo que llenaron documentos", () => {
+  const fresh = () => ({ compania: "", plan: "", prima: "", efectiva: "", planes: [] });
+  const snap = { f: { compania: "AMBETTER", plan: "Gold", prima: "$5.00", efectiva: "01/01/2027", planes: [{ plan: "A", auto: true }, { plan: "B" }] },
+    auto: { compania: true, efectiva: "calc" }, rank: { compania: 2 }, base: { compania: "AMBETTER" }, net: { appsummary: true, app: true } };
+  N.dropDocValues(snap, fresh(), ["appsummary", ""]);
+  assert.deepEqual(snap.f, { compania: "", plan: "Gold", prima: "$5.00", efectiva: "01/01/2027", planes: [{ plan: "B" }] });
+  assert.deepEqual([snap.auto, snap.rank, snap.base, snap.net], [{ efectiva: "calc" }, {}, {}, { appsummary: false, app: true }]);
+});
+
+test("fileLine y savableFiles: un documento se guarda solo desde la pestaña de su línea", () => {
+  const app = { name: "a.pdf", file: {}, res: { line: "oc", net: "appsummary" } };
+  const pay = { name: "p.pdf", file: {}, res: { line: "", net: "payment" }, lineFor: "supp" };
+  assert.equal(N.fileLine(app), "oc");
+  assert.equal(N.fileLine(pay), "supp");
+  assert.equal(N.fileLine({ res: { line: "" } }), "");
+  assert.deepEqual(N.savableFiles([app], "appsummary", "supp"), []);
+  assert.deepEqual(N.savableFiles([app], "appsummary", "oc"), [app]);
+  assert.deepEqual(N.savableFiles([pay], "payment", "supp"), [pay]);
+  assert.deepEqual(N.savableFiles([pay], "payment", "oc"), []);
+  assert.deepEqual(N.savableFiles([app], "appsummary"), [app]);
+});
+
+test("lineIdentity: un documento de otra línea se compara con lo que tiene esa pestaña", () => {
+  const f = { nombres: "BEATRIZ", apellidos: "DIAZ", personas: [{ titular: true }], compania: "DELTA DENTAL", appId: "4412345678", poliza: "S1" };
+  const oc = { line: "oc", type: "oc_app", fields: { nombres: "BEATRIZ", apellidos: "DIAZ", compania: "OSCAR", appId: "4400000001" } };
+  /* sin nada en esa pestaña: solo el cliente */
+  assert.deepEqual(N.docConflicts(N.lineIdentity(f, null), "oc", oc), []);
+  assert.deepEqual(N.lineIdentity(f, null), { nombres: "BEATRIZ", apellidos: "DIAZ", personas: f.personas, compania: "", confirmacion: "", poliza: "", appId: "" });
+  /* lo escrito en Obamacare */
+  const snap = { f: { compania: "AMBETTER", confirmacion: "", poliza: "" } };
+  assert.deepEqual(N.docConflicts(N.lineIdentity(f, snap), "oc", oc), ["otra compañía (OSCAR, el caso es de AMBETTER)"]);
+  /* otro cliente sigue contando */
+  assert.equal(N.docConflicts(N.lineIdentity({ nombres: "ANA", apellidos: "RUIZ" }, null), "oc", oc).length, 1);
+});
+
+test("rereadEntry: volver a leer sigue en la pestaña en que se usó y sigue apartado si era de otro cliente", () => {
+  const otro = "otro cliente (ROSA PEREZ, el caso es de BEATRIZ DIAZ)";
+  const e = N.rereadEntry({ name: "p.pdf", file: {}, lineFor: "supp", dropLine: "oc", held: [otro, "otra compañía (A, el caso es de B)"] });
+  assert.deepEqual(e, { name: "p.pdf", status: "reading", applied: 0, file: {}, lineFor: "supp", dropLine: "oc", held: [otro] });
+  /* «Usar igual» se vuelve a pedir: el texto corregido se revisa otra vez */
+  assert.equal(N.rereadEntry({ name: "p.pdf", held: ["otra compañía (A, el caso es de B)"] }).held, undefined);
+  assert.equal(N.rereadEntry({ name: "p.pdf", force: true, held: [otro] }).held, undefined);
+});
+
+test("homeLine y fileLine: el consentimiento es de Obamacare aunque se suelte en otra pestaña", () => {
+  assert.equal(N.homeLine({ type: "consent", line: "" }), "oc");
+  assert.equal(N.homeLine({ type: "pay", line: "" }), "");
+  assert.equal(N.fileLine({ res: { type: "consent", line: "" }, lineFor: "supp" }), "oc");
+  const consent = { name: "c.pdf", file: {}, res: { type: "consent", line: "", net: "consent" } };
+  assert.deepEqual(N.savableFiles([consent], "consent", "oc"), [consent]);
+});
+
+test("keepCaseFields: «Usar igual» llena solo lo que el caso no tenía al usarlo, y con otra compañía no cambia el producto", () => {
+  const doc = { nombres: "ROSA", apellidos: "DIAZ", compania: "OSCAR", plan: "Silver", prima: "$1.00", telCompania: "800", soaFecha: "01/02/2027" };
+  /* el caso tenía nombre al usarlo: aunque después se vacíe, el documento no lo pone */
+  assert.deepEqual(N.keepCaseFields({}, doc, ["compania"], ["compania", "plan", "prima", "telCompania"]), { compania: "OSCAR", plan: "Silver", prima: "$1.00", telCompania: "800", soaFecha: "01/02/2027" });
+  /* otra compañía en el caso: el plan, la prima y el teléfono tampoco */
+  assert.deepEqual(N.keepCaseFields({ compania: "AMBETTER" }, doc, ["nombres", "apellidos"], ["compania", "plan", "prima", "telCompania"]), { nombres: "ROSA", apellidos: "DIAZ", soaFecha: "01/02/2027" });
+  /* la misma compañía: el producto sí */
+  assert.deepEqual(N.keepCaseFields({ compania: "OSCAR" }, doc, [], ["compania", "plan", "prima", "telCompania"]), { plan: "Silver", prima: "$1.00", telCompania: "800", soaFecha: "01/02/2027" });
+});
+
+test("docConflicts: con el mismo apellido, alguien de un documento ya usado del caso no es otro cliente", () => {
+  /* el caso está a nombre de LUIS; el App Summary es de su esposa ANA, y su recibo y su carta también */
+  const caso = { nombres: "LUIS", apellidos: "TORRES", personas: [{ titular: true }], conocidos: ["ANA TORRES", "SOFIA TORRES"] };
+  assert.deepEqual(N.docConflicts(caso, "oc", { line: "", type: "pay", fields: { nombres: "ANA", apellidos: "TORRES" } }), []);
+  assert.deepEqual(N.docConflicts(caso, "oc", { line: "oc", type: "oc_elig", fields: { nombres: "ANA", apellidos: "TORRES" } }), []);
+  assert.equal(N.docConflicts(caso, "oc", { line: "oc", type: "oc_elig", fields: { nombres: "MARTA", apellidos: "TORRES" } }).length, 1);
+});
+
+test("docConflicts: un nombre que solo se parece por una letra, con otro DOB, es otra persona", () => {
+  const caso = { nombres: "ANDRES", apellidos: "DIAZ", personas: [{ titular: true, dob: "03/14/1988" }] };
+  assert.equal(N.docConflicts(caso, "oc", { line: "oc", type: "oc_app", fields: { nombres: "ANDREA", apellidos: "DIAZ", dob: "02/02/2001" } }).length, 1);
+  /* sin DOB, o con el mismo, se toma por un error de tecleo */
+  assert.deepEqual(N.docConflicts(caso, "oc", { line: "oc", type: "oc_app", fields: { nombres: "ANDREA", apellidos: "DIAZ" } }), []);
+  assert.deepEqual(N.docConflicts(caso, "oc", { line: "oc", type: "oc_app", fields: { nombres: "ANDRSE", apellidos: "DIAZ", dob: "03/14/1988" } }), []);
+});
