@@ -3182,7 +3182,7 @@
     var why = entry.force ? [] : N.keepOtherClient(before, N.docConflicts(who, S.line, entry.res, entry.carrier), who);
     if (why.length) { entry.held = why; return; }
     if (!entry.seq) { entry.seq = ++S.seq; }
-    var lineBefore = S.line, outcomeBefore = S.outcome, gestionBefore = S.f.gestion;
+    var lineBefore = S.line, outcomeBefore = S.outcome, gestionBefore = S.f.gestion, hogarBefore = hogarFirma();
     entry.applied = applyExtraction(entry.res, !!entry.force);
     /* el documento cambió el resultado: se guarda a qué volver */
     var pushed = pushedOutcome(entry);
@@ -3201,7 +3201,13 @@
          la línea nueva: un recibo soltado antes que su aplicación */
       S.files.forEach(function (f) { if (f !== entry && f.res && !f.res.line) { useFile(f); } });
     }
+    /* llegó gente a Personas del hogar: el documento del cónyuge o de un hijo
+       soltado antes que el App Summary deja de parecer de otro cliente */
+    if (!S.reapplying && hogarFirma() !== hogarBefore) {
+      S.files.forEach(function (f) { if (f !== entry && f.held && !f.force && f.held.some(N.isOtherClient)) { useFile(f); } });
+    }
   }
+  function hogarFirma() { return S.f.personas.map(function (p) { return p.titular ? "" : U.collapse(p.nombre); }).join("|"); }
 
   function readEntry(entry) {
     entry.res = X.extract(entry.text, entry.name, S.line, entry.words ? { words: entry.words } : null);

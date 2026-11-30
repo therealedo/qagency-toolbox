@@ -2832,3 +2832,57 @@ test("docConflicts: un recibo apartado recuerda la compañía con que se leyó",
   assert.deepEqual(N.docConflicts(caso, "supp", { line: "", type: "unknown", fields: {} }, "AMBETTER"), []);
   assert.deepEqual(N.docConflicts({ compania: "AMBETTER" }, "oc", pay, "AMBETTER"), []);
 });
+
+test("docConflicts: el mismo apellido con otro nombre de pila es otro cliente", () => {
+  const caso = { nombres: "BEATRIZ", apellidos: "DIAZ", personas: [{ titular: true }] };
+  const doc = (fields, line = "oc", type = "oc_app") => ({ line, type, fields });
+  const otro = (d, c, extra = "") => "otro cliente (" + d + ", el caso es de " + c + ", mismo apellido pero otro nombre)" + extra;
+  assert.deepEqual(N.docConflicts(caso, "oc", doc({ nombres: "ROSA", apellidos: "DIAZ" })), [otro("ROSA DIAZ", "BEATRIZ DIAZ")]);
+  assert.deepEqual(N.docConflicts({ nombres: "BEATRIZ", apellidos: "DIAZ LOPEZ" }, "mc", doc({ nombres: "ELENA", apellidos: "DIAZ MORA" }, "mc", "mc_soa")), [otro("ELENA DIAZ MORA", "BEATRIZ DIAZ LOPEZ")]);
+  /* un recibo de la misma compañía: solo el otro cliente */
+  assert.deepEqual(N.docConflicts(Object.assign({ compania: "Ambetter" }, caso), "oc", doc({ nombres: "ROSA", apellidos: "DIAZ", compania: "Ambetter" }, "", "pay")), [otro("ROSA DIAZ", "BEATRIZ DIAZ")]);
+  /* otra vocal al final no es un error de tecleo */
+  assert.equal(N.docConflicts({ nombres: "MARIO", apellidos: "DIAZ" }, "oc", doc({ nombres: "MARIA", apellidos: "DIAZ" })).length, 1);
+  assert.equal(N.docConflicts({ nombres: "LUIS", apellidos: "DIAZ" }, "oc", doc({ nombres: "LUISA", apellidos: "DIAZ" })).length, 1);
+  /* un segundo nombre distinto es otra persona */
+  assert.equal(N.docConflicts({ nombres: "MARIA JOSE", apellidos: "DIAZ" }, "mc", doc({ nombres: "MARIA FERNANDA", apellidos: "DIAZ" }, "mc", "mc_soa")).length, 1);
+  assert.equal(N.docConflicts({ nombres: "JUAN CARLOS", apellidos: "DIAZ" }, "oc", doc({ nombres: "JUAN", apellidos: "PABLO DIAZ" })).length, 1);
+  /* otro DOB */
+  const jose = { nombres: "JOSE", apellidos: "DIAZ", personas: [{ titular: true, dob: "03/14/1985" }] };
+  assert.equal(N.docConflicts(jose, "oc", doc({ nombres: "PEPE", apellidos: "DIAZ", dob: "07/07/1990" })).length, 1);
+});
+
+test("docConflicts: el mismo apellido sigue siendo del caso si es alguien del hogar o el mismo nombre", () => {
+  const caso = { nombres: "BEATRIZ", apellidos: "DIAZ", personas: [{ titular: true }] };
+  const doc = (fields, line = "oc", type = "oc_app") => ({ line, type, fields });
+  const ok = (c, d, line = "oc") => assert.deepEqual(N.docConflicts(c, line, d), [], JSON.stringify(d.fields));
+  /* el cónyuge y un hijo del hogar */
+  const hogar = { nombres: "BEATRIZ", apellidos: "DIAZ", personas: [{ titular: true }, { nombre: "JUAN DIAZ", parentesco: "Cónyuge" }, { nombre: "ANA SOFIA DIAZ RUIZ", parentesco: "Hijo/a" }] };
+  ok(hogar, doc({ nombres: "JUAN", apellidos: "DIAZ" }));
+  ok(hogar, doc({ nombres: "SOFIA", apellidos: "DIAZ RUIZ" }));
+  ok(hogar, doc({ nombres: "ANA", apellidos: "RUIZ DIAZ" }));
+  /* el documento nombra al titular del caso entre su gente */
+  ok(caso, doc({ nombres: "JUAN", apellidos: "DIAZ", personas: [{ nombre: "JUAN DIAZ", titular: true }, { nombre: "BEATRIZ DIAZ", parentesco: "Cónyuge" }] }));
+  ok(caso, doc({ nombres: "JUAN", apellidos: "DIAZ", docs: [{ cat: "income", persona: "BEATRIZ DIAZ" }] }));
+  /* una lista de miembros (My Plans & Programs) es de la familia: solo los hijos también */
+  ok(caso, doc({ nombres: "LUIS", apellidos: "DIAZ", miembros: "LUIS DIAZ\nBEATRIZ DIAZ" }, "oc", "oc_plans"));
+  ok({ nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true }] }, doc({ nombres: "BRUNO", apellidos: "PARDO", miembros: "BRUNO PARDO\nELIAN PARDO" }, "oc", "oc_plans"));
+  /* el hijo del hogar en su recibo */
+  ok({ nombres: "NADIA", apellidos: "PARDO", personas: [{ titular: true }, { nombre: "BRUNO PARDO", parentesco: "Hijo/a" }] }, doc({ nombres: "BRUNO", apellidos: "PARDO" }, "", "pay"));
+  /* un segundo nombre, una inicial, acentos y tecleo, JR */
+  ok({ nombres: "MARIA", apellidos: "DIAZ" }, doc({ nombres: "ANA", apellidos: "MARIA DIAZ" }));
+  ok({ nombres: "ANA MARIA", apellidos: "DIAZ" }, doc({ nombres: "MARIA", apellidos: "DIAZ" }));
+  ok(caso, doc({ nombres: "B", apellidos: "DIAZ" }));
+  ok(caso, doc({ nombres: "", apellidos: "DIAZ" }));
+  ok({ nombres: "BEATRIZ", apellidos: "DÍAZ" }, doc({ nombres: "BEATRIS", apellidos: "DIAZ" }));
+  ok({ nombres: "YANET", apellidos: "DIAZ" }, doc({ nombres: "YANETH", apellidos: "DIAZ" }));
+  ok({ nombres: "PEDRO", apellidos: "DIAZ JR" }, doc({ nombres: "PEDRO", apellidos: "DIAZ" }));
+  ok({ nombres: "BEATRIZ", apellidos: "DIAZ LOPEZ" }, doc({ nombres: "BEATRIZ", apellidos: "DIAZ DE MORA" }));
+  /* el mismo DOB: un apodo */
+  ok({ nombres: "JOSE", apellidos: "DIAZ", personas: [{ titular: true, dob: "03/14/1985" }] }, doc({ nombres: "PEPE", apellidos: "DIAZ", dob: "03/14/1985" }));
+  /* suplementario: la póliza puede asegurar solo a un hijo o al cónyuge */
+  const supp = doc({ nombres: "ALBA ROSA", apellidos: "MENA OCHOA", personas: [{ nombre: "ALBA ROSA MENA OCHOA", titular: true }] }, "supp", "supp_app");
+  ok({ nombres: "JULIO", apellidos: "MENA DUARTE" }, supp, "supp");
+  ok({ nombres: "JULIO", apellidos: "MENA DUARTE" }, supp, "oc");
+  ok({ nombres: "JULIO", apellidos: "MENA DUARTE" }, doc({ nombres: "ALBA", apellidos: "MENA" }, "", "pay"), "supp");
+});

@@ -2276,6 +2276,44 @@
     return first(a) === first(b);
   }
 
+  /* Mismo apellido, otro nombre de pila: hermanos, o dos clientes GARCIA. El
+     nombre de pila son las palabras antes del primer apellido que comparten
+     (así "JUAN" + "PABLO DIAZ" de splitName es JUAN PABLO). Es la misma
+     persona si el nombre corto cabe en el largo, palabra por palabra: igual,
+     o con una letra de tecleo en una palabra de 5 o más (MARIO y MARIA, LUIS y
+     LUISA son otra). null: sin nombre de pila (una inicial) no se sabe. */
+  function pilaAntes(full, comunes) {
+    var w = nameWords(full).filter(function (x) { return !SUFFIX.test(x); }), i = 0;
+    while (i < w.length && comunes.indexOf(w[i]) < 0) { i++; }
+    return w.slice(0, i);
+  }
+  function palabraIgual(a, b) {
+    if (a === b) { return true; }
+    if (a.replace(/[AOE]$/, "") === b.replace(/[AOE]$/, "")) { return false; }
+    return Math.min(a.length, b.length) >= 5 && casi(a, b);
+  }
+  function mismaPila(a, b, apellidosB) {
+    var sb = nameWords(apellidosB), comunes = nameWords(a).filter(function (w) { return sb.indexOf(w) >= 0; });
+    var x = pilaAntes(a, comunes), y = pilaAntes(b, comunes);
+    if (!x.length || !y.length) { return null; }
+    var corto = x.length <= y.length ? x : y, largo = corto === x ? y : x;
+    return corto.every(function (w) { return largo.some(function (z) { return palabraIgual(w, z); }); });
+  }
+  /* El documento es de otra persona con el apellido del caso: no es el
+     titular, ni nadie de Personas del hogar, ni nombra al titular entre su
+     gente (el App Summary a nombre del cónyuge), y si los dos tienen DOB no es
+     el mismo (un apodo: PEPE y JOSE). */
+  function otroDelApellido(f, d) {
+    var doc = fullName(d.nombres, d.apellidos), caso = fullName(f.nombres, f.apellidos);
+    if (mismaPila(caso, doc, d.apellidos) !== false) { return false; }
+    if ((f.personas || []).some(function (p) { return !p.titular && val(p.nombre) && mismaPila(p.nombre, doc, d.apellidos) === true; })) { return false; }
+    var gente = (d.personas || []).map(function (p) { return p.nombre; }).concat((d.docs || []).map(function (x) { return x.persona; }));
+    if (gente.some(function (n) { return val(n) && mismaPila(n, caso, f.apellidos) === true; })) { return false; }
+    var tit = (f.personas || []).filter(function (p) { return p.titular; })[0] || {};
+    var dc = U.parseDate(tit.dob), dd = U.parseDate(d.dob);
+    return !(dc && dd && dc === dd);
+  }
+
   var DOC_IDS = [["confirmacion", "otro App ID"], ["appId", "otro número de aplicación"], ["poliza", "otra póliza"]];
 
   /* seen: la compañía con que se leyó antes un recibo (que no tiene línea
@@ -2308,8 +2346,15 @@
       });
       other = disjoint(mine, nameWords(d.titularCuenta)) && (apCase.length ? disjoint(apCase.filter(function (x) { return !SUFFIX.test(x); }), sur) : disjoint(mine, all));
       if (other) { d = Object.assign({}, d, { nombres: d.titularCuenta }); }
+    } else if (!other && apCase.length && apDoc.length && (res.line || line) !== "supp" && !val(d.miembros) && otroDelApellido(f, d)) {
+      /* en Suplementario la póliza puede asegurar solo a un hijo o al cónyuge,
+         y una lista de miembros (My Plans & Programs) es de la familia */
+      other = "pila";
     }
-    if (other) { out.push("otro cliente (" + fullName(d.nombres, d.apellidos) + ", el caso es de " + fullName(f.nombres, f.apellidos) + ")"); }
+    if (other) {
+      out.push("otro cliente (" + fullName(d.nombres, d.apellidos) + ", el caso es de " + fullName(f.nombres, f.apellidos) +
+        (other === "pila" ? ", mismo apellido pero otro nombre" : "") + ")");
+    }
     var sameLine = !res.line || res.line === line;
     if (sameLine && val(f.compania) && val(d.compania) && !sameCarrier(line, f.compania, d.compania)) {
       out.push("otra compañía (" + val(d.compania) + ", el caso es de " + val(f.compania) + ")");
