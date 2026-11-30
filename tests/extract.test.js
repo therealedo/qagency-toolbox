@@ -264,6 +264,19 @@ test("SOA", () => {
   assert.equal(r.fields.nombres, "BEATRIZ");
 });
 
+/* El SOA en español de la agencia ("Formulario de Confirmación de Temas a
+   Tratar") nombra los productos dentales, de la vista y de indemnización
+   hospitalaria: es un SOA, no una aplicación suplementaria. Escaneado, el
+   OCR puede perder los acentos o el título. */
+test("SOA en español: es un SOA aunque nombre productos dentales y de hospital", () => {
+  const es = fixture("SOA Agency ES");
+  assert.equal(X.extract(es, "document.pdf", "supp").type, "mc_soa");
+  assert.equal(X.extract(es, "BRNB422007E17FD_002637.pdf", "oc").type, "mc_soa");
+  assert.equal(X.extract(es, "BRNB422007E17FD_002637.pdf", "oc").net, "soa");
+  assert.equal(X.detect(es.replace(/Confirmación/g, "Confirmacion"), "scan.pdf"), "mc_soa");
+  assert.equal(X.detect(es.replace(/Formulario de Confirmación de Temas a Tratar/g, "Formulario"), "scan.pdf"), "mc_soa");
+});
+
 test("Comprobante de pago: método y autopay", () => {
   const r = read("Payment Receipt");
   assert.equal(r.type, "pay");

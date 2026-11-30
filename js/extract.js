@@ -2372,7 +2372,12 @@
 
   var SIGNALS = {
     mc_soa: [[/scope of (sales )?appointment/i, 4], [/alcance de la cita/i, 4], [/\bSOA\b/, 1],
-      [/products? (to be )?discussed|productos (a|que se) (tratar|discutir)/i, 1]],
+      [/products? (to be )?discussed|productos (a|que se) (tratar|discutir)/i, 1],
+      /* el SOA en español: "Formulario de Confirmación de Temas a Tratar", con
+         el "Representante de Ventas con Licencia" y la "Fecha en que se
+         realizará la cita" (sin el título, como lo lee a veces el OCR, bastan
+         los dos) */
+      [/confirmaci[oó]n de (los )?temas a tratar/i, 4], [/representantes? de ventas con licencia/i, 2], [/realizar[aá] la cita/i, 2]],
     mc_app: [[MBI_RE, 3], [/medicare (number|claim)|n[uú]mero de medicare/i, 2], [/H-PBP|\b[HR]\d{4}\s?-\s?\d{3}\b/i, 2],
       [/election period|per[ií]odo de elecci[oó]n/i, 2], [/\bpart(e)? [AB]\b/i, 1],
       [/medicare advantage|\b(MAPD|D-SNP|C-SNP|PDP)\b/i, 1],
