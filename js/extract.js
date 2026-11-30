@@ -531,10 +531,15 @@
     var last = g > 0 ? isNames(doc.lines[g - 1]) : null;
     var firsts = g > 1 ? isNames(doc.lines[g - 2]) : null;
     /* debajo del nombre puede ir solo la inicial del apellido ("FRANK" /
-       "S"): la persona es su nombre, que es como se reconoce en el hogar */
+       "S"): la persona es su nombre, que es como se reconoce en el hogar.
+       Puede haber iniciales y apellidos enteros en la misma fila ("R  R
+       Garcia  R"): quien tiene el apellido entero lo lleva */
     var initials = !last && g > 0 && cellsAt(doc.lines[g - 1]);
-    if (initials && initials.length && initials.every(function (c) { return /^[A-Za-zÁÉÍÓÚÑ]\.?$/.test(c.text); })) {
-      return firsts && firsts.length === initials.length ? firsts.map(function (c) { return { name: c.text, col: c.col }; }) : [];
+    var initial = function (c) { return /^[A-Za-zÁÉÍÓÚÑ]\.?$/.test(c.text); };
+    if (initials && initials.length && initials.every(function (c) { return initial(c) || (!/[\d$:\/]/.test(c.text) && vName(c.text)); })) {
+      return firsts && firsts.length === initials.length ? firsts.map(function (c, k) {
+        return { name: initial(initials[k]) ? c.text : c.text + " " + initials[k].text, col: c.col };
+      }) : [];
     }
     if (!last) { return []; }
     if (firsts && firsts.length === last.length) {
@@ -592,6 +597,35 @@
     return docs;
   }
 
+  /* Quienes el Mercado envía a la agencia del estado porque pueden tener
+     Medicaid o CHIP: la fila "Likely eligible for Medicaid based on this
+     month's household income… We sent your information to your state
+     agency." ("Puede ser elegible para Medicaid según el ingreso familiar…
+     Enviamos esta información a su agencia estatal."), con el punto en la
+     misma línea o en las dos siguientes. "Likely not eligible" ("Puede que
+     no sea elegible") es lo contrario. */
+  var STATE_ROW = /^\s*(?:(?:likely|may be|probably)\s+eligible|may\s+qualify|eligible|puede\s+ser\s+elegible|probablemente\s+(?:es\s+)?elegible|elegible)\s+(?:for|para)\s+(medicaid|chip)\b/i;
+  function noBullets(l) { return String(l || "").replace(/\s{2,}[•●][\s•●]*$/, ""); }
+  function programOf(text) { return /\bchip\b|kidcare/i.test(text) && !/\bmedicaid\b/i.test(text) ? "CHIP" : "Medicaid"; }
+  function stateReferrals(doc) {
+    var people = noticePeople(doc), out = [];
+    doc.lines.forEach(function (l, i) {
+      var m = noBullets(l).match(STATE_ROW);
+      if (!m) { return; }
+      var cols = [];
+      /* la fila termina en la línea que acaba en punto */
+      for (var j = i; j <= i + 2 && j < doc.lines.length && !cols.length; j++) {
+        if (j > i && /\.\s*$/.test(noBullets(doc.lines[j - 1]))) { break; }
+        cols = bulletCols(doc.lines[j]);
+      }
+      rowPeople(people, cols).forEach(function (name) {
+        var nombre = U.collapse(name).toUpperCase();
+        if (nombre && !out.some(function (x) { return x.nombre === nombre; })) { out.push({ nombre: nombre, programa: programOf(m[1]) }); }
+      });
+    });
+    return out;
+  }
+
   /* La carta trae detrás la guía (MARKETPLACE ELIGIBILITY GUIDE): sus
      ejemplos hablan de ingresos y de documentos que nadie pidió. Los datos
      se buscan antes de la guía. */
@@ -627,6 +661,9 @@
     if (inc) { f.ingreso = U.parseMoney(inc[1]); }
     var size = find(doc, /household size (?:of|is|:)?\s*(\d{1,2})\b/i) || find(doc, /tama[nñ]o del hogar (?:de|es|:)?\s*(\d{1,2})\b/i);
     if (size) { f.hogar = size; }
+    /* quienes van a Medicaid o CHIP no piden cobertura del Mercado */
+    var ref = stateReferrals(doc);
+    if (ref.length) { f.referidos = ref; }
 
     /* Documentos que pide el Mercado: las filas de ACTION del aviso o, en
        otras cartas, por cada fila, la persona, el tipo y la fecha límite. Si
@@ -998,6 +1035,34 @@
     return f;
   }
 
+  /* "Medicaid and CHIP coverage": la tabla Member / Eligibility/status de
+     quienes el Mercado envía a la agencia del estado ("Florida Medicaid
+     (Coverage) - State agency will contact you"). El nombre puede seguir en
+     las líneas de abajo, en su columna, y "Remove" puede ir en otra línea.
+     Quien el estado dijo que no ("Not eligible") no cuenta. */
+  var STATE_HEAD = /^\s*(?:Member|Miembro)(?:\s{2,}|\t)(?:Eligibility|Elegibilidad)\s*\/\s*(?:status|estado|estatus)\b/i;
+  var STATE_DENIED = /\b(?:not eligible|ineligible|denied|no (?:es )?elegible|denegad[oa]|negad[oa])\b/i;
+  var WORDS_ONLY = /^[A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+(?: [A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+)*$/;
+  function stateMembers(doc) {
+    var h = -1;
+    for (var i = 0; i < doc.lines.length && h < 0; i++) { if (STATE_HEAD.test(doc.lines[i])) { h = i; } }
+    if (h < 0) { return []; }
+    var at = cellsAt(doc.lines[h])[1].col - 2, rows = [], cur = null;
+    for (var k = h + 1; k < doc.lines.length; k++) {
+      var l = doc.lines[k];
+      if (/^\s*(Contact us|Cont[aá]ctenos)\b/i.test(l) || (!l.trim() && rows.length)) { break; }
+      var cs = cellsAt(l).filter(function (c) { return !/^(remove|quitar|eliminar)$/i.test(c.text); });
+      var name = cs.filter(function (c) { return c.col < at; }).map(function (c) { return c.text; }).join(" ");
+      var status = cs.filter(function (c) { return c.col >= at; }).map(function (c) { return c.text; }).join(" ");
+      if (/\b(medicaid|chip|kidcare)\b/i.test(status) && vName(name)) { cur = { name: name, status: status }; rows.push(cur); continue; }
+      if (!cur) { continue; }
+      if (WORDS_ONLY.test(name)) { cur.name += " " + name; }
+      if (status) { cur.status += " " + status; }
+    }
+    return rows.filter(function (r) { return !STATE_DENIED.test(r.status); })
+      .map(function (r) { return { nombre: U.collapse(r.name).toUpperCase(), programa: programOf(r.status) }; });
+  }
+
   function extractPlans(doc) {
     var ended = terminatedPlans(doc);
     if (ended) { return ended; }
@@ -1070,6 +1135,9 @@
     if (/healthsherpa/i.test(doc.flat)) { f.plataforma = "HealthSherpa"; }
     else if (/healthcare\.gov|cuidadodesalud\.gov/i.test(doc.flat)) { f.plataforma = "MKPL"; }
     if (groups.length) { f.grupos = groups; }
+    /* quienes van a Medicaid o CHIP no piden cobertura del Mercado */
+    var ref = stateMembers(doc);
+    if (ref.length) { f.referidos = ref; }
     return f;
   }
 

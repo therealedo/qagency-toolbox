@@ -631,6 +631,29 @@ const OC_DOCS = {
      MERCADO") habla de Medicare, Medicaid e ingresos, pero nadie pidió nada */
   "OC Eligibility Notice ES": { type: "oc_elig", net: "eligibility", fields: {
     appId: "4412345679", anio: "2027", nombres: "MARTA", apellidos: "LOPEZ VIDAL", ingreso: "$21,000.00" } },
+  /* la carta en español con un hijo que el Mercado envía a Medicaid: el punto
+     de «Puede ser elegible para Medicaid … Enviamos esta información a su
+     agencia estatal» es de Luis (más abajo, «Puede que no sea elegible para
+     Medicaid» no es esto). Debajo de los nombres van las iniciales de los
+     apellidos, menos uno que va entero ("R  R  Garcia  R"): los documentos
+     son de cada uno */
+  "OC Eligibility Notice Medicaid ES": { type: "oc_elig", net: "eligibility", fields: {
+    appId: "4412345701", anio: "2027", nombres: "PEDRO", apellidos: "SANDOVAL QUIROGA", ingreso: "$39,000.00",
+    referidos: [{ nombre: "LUIS", programa: "Medicaid" }],
+    docs: [{ cat: "immigration", persona: "PEDRO", fecha: "03/01/2027" }, { cat: "immigration", persona: "ROSALIA", fecha: "03/01/2027" },
+      { cat: "immigration", persona: "CELESTE GARCIA", fecha: "03/01/2027" }] } },
+  /* dos grupos de cobertura y, en «Medicaid and CHIP coverage», el hijo que
+     el Mercado envía a la agencia del estado (su apellido sigue en la línea
+     de abajo, después de "Remove") */
+  "OC My Plans & Programs Medicaid": { type: "oc_plans", net: "plans", fields: {
+    plan: "Clarity Silver", planId: "49004FL0010031", telCompania: "(877) 687-1169", prima: "$41.75", appId: "4412345701",
+    titularPlan: "PEDRO SANDOVAL QUIROGA", miembros: "PEDRO SANDOVAL QUIROGA\nCELESTE GARCIA\nROSALIA SANDOVAL GARCIA",
+    nombres: "PEDRO", apellidos: "SANDOVAL QUIROGA", efectiva: "01/01/2027", estado: "Initial enrollment", compania: "AMBETTER", anio: "2027",
+    grupos: [
+      { plan: "Clarity Silver", planId: "49004FL0010031", prima: "$31.50", compania: "AMBETTER", miembros: ["PEDRO SANDOVAL QUIROGA", "CELESTE GARCIA"] },
+      { plan: "Clarity Silver", planId: "49004FL0010031", prima: "$10.25", compania: "AMBETTER", miembros: ["ROSALIA SANDOVAL GARCIA"] }
+    ],
+    referidos: [{ nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }] } },
   /* escaneo: texto del OCR. El ingreso es el anual, no el del mes; "2/17/41"
      es una fecha de nacimiento, no puede ser de 2041 */
   "OC App Summary OCR": { type: "oc_app", net: "appsummary", fields: {
@@ -1022,6 +1045,31 @@ test("App Summary: una persona cuyo nombre queda en la página siguiente a «Nam
     const t = base.replace("Name\nLuis Torres", "Name" + cut + "Luis Torres").replace("Name\nSofia Torres", "Name" + cut + "Sofia Torres");
     assert.deepEqual(X.extract(t, "document.pdf", "oc").fields.personas, all, JSON.stringify(cut));
   }
+});
+
+/* El Mercado envía a la agencia del estado a quien puede tener Medicaid o
+   CHIP: no pide cobertura del Mercado. */
+test("Eligibility Notice: «Likely eligible for Medicaid / CHIP … We sent your information to your state agency» es de quien tiene el punto; «Likely not eligible» no", () => {
+  const text = eligPage([
+    textItem("Likely eligible for Medicaid based on this month's household income of $2,100. We", 40, 480),
+    textItem("sent your information to your state agency.", 40, 468), textItem("•", 555, 468),
+    textItem("Likely eligible for CHIP. We sent your information to your state agency.", 40, 450), textItem("•", 505, 450),
+    textItem("Likely not eligible for Medicaid because this month's household income of $2,100 is too high.", 40, 430), textItem("•", 455, 430)
+  ]);
+  assert.deepEqual(X.extract(text, "document.pdf", "oc").fields.referidos, [
+    { nombre: "SOFIA RAMOS", programa: "Medicaid" }, { nombre: "DIEGO RAMOS", programa: "CHIP" }
+  ]);
+});
+
+test("My Plans & Programs: en «Medicaid and CHIP coverage» cuenta quien va a Medicaid o CHIP, no a quien el estado dijo que no", () => {
+  const t = fixture("OC My Plans & Programs Medicaid").replace(/(GARCIA {2,}contact you)/, "$1\n" + [
+    "Ana Sandoval           Florida KidCare (CHIP) - State agency will contact   Remove",
+    "                       you",
+    "Mario Sandoval Garcia  Florida Medicaid (Not eligible)                       Remove"
+  ].join("\n"));
+  assert.deepEqual(X.extract(t, "document.pdf", "oc").fields.referidos, [
+    { nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }, { nombre: "ANA SANDOVAL", programa: "CHIP" }
+  ]);
 });
 
 test("App Summary: sin «Estimated income next year» legible el ingreso sigue siendo el anual, no el del mes", () => {

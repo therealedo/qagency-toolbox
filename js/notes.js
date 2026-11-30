@@ -62,6 +62,8 @@
         ingreso: U.moneyNumber(p.ingreso), parentesco: val(p.parentesco),
         dependiente: typeof p.dependiente === "boolean" ? p.dependiente : null,
         estatus: val(p.estatus), estatusOtro: val(p.estatusOtro), sexo: val(p.sexo),
+        /* el programa del estado al que la envió el MKPL (Medicaid o CHIP) */
+        referido: val(p.referido),
         /* el lugar en d.personas y el código Q propio */
         idx: idx, codigoQ: val(p.codigoQ)
       };
@@ -70,6 +72,19 @@
   function enTaxes(d) { return personas(d).filter(function (p) { return p.taxes; }); }
   function conCobertura(d) { return personas(d).filter(function (p) { return p.cobertura; }); }
   function names(list) { return list.length ? " (" + list.map(function (p) { return p.first; }).join(", ") + ")" : ""; }
+  /* "Leo", "Leo y Ivan", "Leo, Ivan y Noa" */
+  function lista(xs) { return xs.length > 1 ? xs.slice(0, -1).join(", ") + " y " + xs[xs.length - 1] : (xs[0] || ""); }
+  /* Quienes el MKPL envió a Medicaid o CHIP y no piden cobertura del Mercado:
+     "El MKPL envió a Leo y Ivan a Medicaid y a Noa a CHIP." Si el agente le
+     vuelve a pedir cobertura a alguien, la nota ya no lo manda al estado. */
+  function referidos(d) {
+    var ps = personas(d).filter(function (p) { return p.referido && !p.cobertura; }), progs = [];
+    ps.forEach(function (p) { if (progs.indexOf(p.referido) < 0) { progs.push(p.referido); } });
+    if (!progs.length) { return ""; }
+    return "El MKPL envió " + progs.map(function (g) {
+      return "a " + lista(ps.filter(function (p) { return p.referido === g; }).map(function (p) { return p.first; })) + " a " + g;
+    }).join(" y ") + ".";
+  }
   /* Suplementario: quienes tienen cobertura, el titular como "el cliente" y
      los demás por su nombre de pila: "el cliente, Maria y Luis" */
   function cubiertos(d) {
@@ -948,6 +963,7 @@
       if (inc !== null) { raw("Income: " + moneyShort(inc) + "."); }
       if (tax.length) { raw("En taxes: " + tax.length + names(tax) + "."); }
       if (cov.length) { raw("Solicitan cobertura: " + cov.length + names(cov) + "."); }
+      if (referidos(d)) { raw(referidos(d)); }
       cambiosBlock(d, raw);
       if (d.periodo === "SEP") { add("Enrollment Period", "SEP" + (val(d.motivoSep) ? " - " + val(d.motivoSep) : "")); }
       var plans = planesOf(d);
@@ -965,7 +981,8 @@
     }
 
     /* App enviada, como el template OBAMACARE APP */
-    if (inc !== null || tax.length || cov.length) {
+    var ref = referidos(d);
+    if (inc !== null || tax.length || cov.length || ref) {
       var s = "";
       if (inc !== null) {
         var earners = tax.filter(function (p) { return p.ingreso && cuentaIngreso(d, p); });
@@ -974,6 +991,7 @@
       }
       if (tax.length) { s += (tax.length === 1 ? "Es " : "Son ") + tax.length + " en los taxes" + names(tax) + (cov.length ? " y " : "."); }
       if (cov.length) { s += cov.length + " pidiendo cobertura" + names(cov) + "."; }
+      if (ref) { s = s.trim() + " " + ref; }
       raw(s.trim());
     }
     notaHijos(d, raw);
@@ -1365,7 +1383,8 @@
      - `distintas`: la lista es la tabla de asegurados de una aplicación
        suplementaria, una fila por persona (ver `porFila`). */
   /* `sexo` ("a" / "o") no tiene campo en el hogar: sale en la hoja de cambios */
-  var HOGAR_KEYS = ["parentesco", "estatus", "ingreso", "dob", "sexo"];
+  /* `referido` (Medicaid o CHIP) sale en la nota */
+  var HOGAR_KEYS = ["parentesco", "estatus", "ingreso", "dob", "sexo", "referido"];
   var FLAG_KEYS = ["cobertura", "dependiente"];
   function sameValue(k, a, b) {
     if (k === "ingreso") { return U.moneyNumber(a) === U.moneyNumber(b); }
@@ -1457,6 +1476,23 @@
   function recordarFila(p, name) {
     p.filas = p.filas || [];
     if (!p.filas.some(function (x) { return sameName(x, name); })) { p.filas.push(upper(name)); }
+  }
+  /* Quienes el MKPL envió a Medicaid o CHIP (la carta de elegibilidad, My
+     Plans & Programs): no piden cobertura del Mercado, y `referido` dice a
+     qué programa van. Quien todavía no está en el hogar se agrega así. Va
+     con el rango del documento, que manda más que el App Summary. */
+  function mergeReferidos(f, list, rank) {
+    var r = rank == null ? 1 : rank;
+    var n = mergeHousehold(f, (list || []).map(function (x) { return { nombre: x.nombre, cobertura: false, referido: x.programa }; }), r);
+    /* quien entró al hogar por este documento también guarda su rango: un
+       App Summary usado después no le vuelve a pedir cobertura */
+    (list || []).forEach(function (x) {
+      var p = findMember(f, x.nombre);
+      if (!p || !p.auto) { return; }
+      p.filled = p.filled || {};
+      ["cobertura", "referido"].forEach(function (k) { if (p.filled[k] == null) { p.filled[k] = r; } });
+    });
+    return n;
   }
   function mergeHousehold(f, list, rank, weak, distintas) {
     var n = 0, r = weak ? 0 : (rank == null ? 1 : rank);
@@ -2544,7 +2580,7 @@
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
     personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, docKey: docKey,
-    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
+    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
     sobMatches: sobMatches, sobPick: sobPick, sobIdsIn: sobIdsIn,
