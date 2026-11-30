@@ -527,6 +527,17 @@
           </div>
           <p class="sign-warn" id="netDirLost" role="status" hidden></p>
           <div class="netdirs" id="netDirBox"></div>
+          <div class="rename" id="renameBox" hidden>
+            <h4 class="set-sub">Nombres de antes</h4>
+            <p class="muted">Hasta la versión 1.33.14 el App Summary y la carta de elegibilidad se guardaban con solo el año del plan («Diaz, Beatriz - OC_App Summary 2027.pdf»). Ahora llevan el año y el mes en que se hicieron («… 2026 NOV.pdf»): la fecha que dice el documento o, si no la dice, el día en que se guardó. Esto busca los de antes en las carpetas de OC y sus subcarpetas, y muestra el nombre nuevo de cada uno antes de renombrar.</p>
+            <div class="rename-actions">
+              <button class="btn small" type="button" id="renameScan">Buscar en las carpetas de OC</button>
+              <button class="link-btn" type="button" id="renamePick">Buscar en otra carpeta…</button>
+            </div>
+            <p class="muted rename-status" id="renameStatus" role="status" aria-live="polite"></p>
+            <div class="rename-list" id="renameList" hidden></div>
+            <button class="btn small primary" type="button" id="renameGo" hidden>Renombrar</button>
+          </div>
           <h4 class="set-sub" id="sobDirHead">Summary of Benefits</h4>
           <p class="muted" id="sobDirHelp">La carpeta con los Summary of Benefits, nombrados por el Plan ID (HIOS), por ejemplo SBC-49004FL0010031-05-2027.pdf. Solo se lee: la herramienta no escribe en ella. Sirve para «Copiar adjuntos» en la sección Network.</p>
           <div class="netdirs" id="sobDirBox">
@@ -614,6 +625,7 @@
 <script src="js/sheetpdf.js"></script>
 <script src="js/report.js"></script>
 <script src="js/extract.js"></script>
+<script src="js/rename.js"></script>
 <script src="vendor/tesseract/ocr-loader.js"></script>
 <script src="vendor/tesseract/ocr-wasm.js"></script>
 <script src="vendor/tesseract/ocr-lang-spa.js"></script>

@@ -264,6 +264,19 @@ test("SOA", () => {
   assert.equal(r.fields.nombres, "BEATRIZ");
 });
 
+/* El SOA en español de la agencia ("Formulario de Confirmación de Temas a
+   Tratar") nombra los productos dentales, de la vista y de indemnización
+   hospitalaria: es un SOA, no una aplicación suplementaria. Escaneado, el
+   OCR puede perder los acentos o el título. */
+test("SOA en español: es un SOA aunque nombre productos dentales y de hospital", () => {
+  const es = fixture("SOA Agency ES");
+  assert.equal(X.extract(es, "document.pdf", "supp").type, "mc_soa");
+  assert.equal(X.extract(es, "BRNB422007E17FD_002637.pdf", "oc").type, "mc_soa");
+  assert.equal(X.extract(es, "BRNB422007E17FD_002637.pdf", "oc").net, "soa");
+  assert.equal(X.detect(es.replace(/Confirmación/g, "Confirmacion"), "scan.pdf"), "mc_soa");
+  assert.equal(X.detect(es.replace(/Formulario de Confirmación de Temas a Tratar/g, "Formulario"), "scan.pdf"), "mc_soa");
+});
+
 test("Comprobante de pago: método y autopay", () => {
   const r = read("Payment Receipt");
   assert.equal(r.type, "pay");
@@ -633,11 +646,11 @@ const OC_DOCS = {
     nombres: "DANA", apellidos: "HOLLOWAY", efectiva: "01/01/2027", estado: "Active", compania: "BCBS OF NC", telCompania: "(800) 324-4973", anio: "2027" } },
   /* la guía que viene detrás de la carta habla de documentos: nadie los pidió */
   "OC Eligibility Notice": { type: "oc_elig", net: "eligibility", fields: {
-    appId: "4412345678", anio: "2027", nombres: "LAURA", apellidos: "RAMOS", ingreso: "$31,200.00" } },
+    appId: "4412345678", anio: "2027", nombres: "LAURA", apellidos: "RAMOS", ingreso: "$31,200.00", fechaElig: "11/04/2026" } },
   /* la carta en español: la guía de detrás ("GUÍA DE ELEGIBILIDAD DEL
      MERCADO") habla de Medicare, Medicaid e ingresos, pero nadie pidió nada */
   "OC Eligibility Notice ES": { type: "oc_elig", net: "eligibility", fields: {
-    appId: "4412345679", anio: "2027", nombres: "MARTA", apellidos: "LOPEZ VIDAL", ingreso: "$21,000.00" } },
+    appId: "4412345679", anio: "2027", nombres: "MARTA", apellidos: "LOPEZ VIDAL", ingreso: "$21,000.00", fechaElig: "11/18/2026" } },
   /* la carta en español con un hijo que el Mercado envía a Medicaid: el punto
      de «Puede ser elegible para Medicaid … Enviamos esta información a su
      agencia estatal» es de Luis (más abajo, «Puede que no sea elegible para
@@ -645,7 +658,7 @@ const OC_DOCS = {
      apellidos, menos uno que va entero ("R  R  Garcia  R"): los documentos
      son de cada uno */
   "OC Eligibility Notice Medicaid ES": { type: "oc_elig", net: "eligibility", fields: {
-    appId: "4412345701", anio: "2027", nombres: "PEDRO", apellidos: "SANDOVAL QUIROGA", ingreso: "$39,000.00",
+    appId: "4412345701", anio: "2027", nombres: "PEDRO", apellidos: "SANDOVAL QUIROGA", ingreso: "$39,000.00", fechaElig: "11/20/2026",
     referidos: [{ nombre: "LUIS", programa: "Medicaid" }],
     docs: [{ cat: "immigration", persona: "PEDRO", fecha: "03/01/2027" }, { cat: "immigration", persona: "ROSALIA", fecha: "03/01/2027" },
       { cat: "immigration", persona: "CELESTE GARCIA", fecha: "03/01/2027" }] } },
@@ -664,7 +677,7 @@ const OC_DOCS = {
   /* escaneo: texto del OCR. El ingreso es el anual, no el del mes; "2/17/41"
      es una fecha de nacimiento, no puede ser de 2041 */
   "OC App Summary OCR": { type: "oc_app", net: "appsummary", fields: {
-    nombres: "LAURA", apellidos: "RAMOS", anio: "2027", ingreso: "$31,200.00", dob: "02/17/1941",
+    nombres: "LAURA", apellidos: "RAMOS", anio: "2027", fechaApp: "11/03/2026", ingreso: "$31,200.00", dob: "02/17/1941",
     direccion: "Fort Myers, FL 33901-", plataforma: "MKPL", genero: "a", idioma: "en", estadoCivil: "soltero",
     personas: [{ nombre: "LAURA RAMOS", titular: true, dob: "02/17/1941", estatus: "ciudadano", ingreso: "$31,200.00", dependiente: false },
       { nombre: "DIEGO", parentesco: "Hijo/a", ingreso: "$0.00", dependiente: true }] } },
@@ -672,7 +685,7 @@ const OC_DOCS = {
      hijos son dependientes sin cobertura, también los dos de las últimas
      páginas */
   "OC App Summary OCR Family": { type: "oc_app", net: "appsummary", fields: {
-    appId: "4412345690", anio: "2027", nombres: "MORGAN", apellidos: "WHITAKER", ingreso: "$0.00", dob: "11/03/1993",
+    appId: "4412345690", anio: "2027", fechaApp: "11/21/2026", nombres: "MORGAN", apellidos: "WHITAKER", ingreso: "$0.00", dob: "11/03/1993",
     direccion: "100 SW 1st St, Cape Coral, FL 33990-1234", clienteEmail: "morgan.w@example.com", clienteTel: "(239) 555-0142",
     plataforma: "MKPL", agente: "ANA GOMEZ RUIZ", npn: "12345678", idioma: "en", genero: "a", estadoCivil: "casado",
     personas: [{ nombre: "MORGAN WHITAKER", titular: true, dob: "11/03/1993", estatus: "ciudadano", ingreso: "$0.00", cobertura: true, dependiente: false },
@@ -862,6 +875,59 @@ test("Docs Submitted: sin un punto abierto no hay documento enviado", () => {
   const r = X.extract(text, "document.pdf", "oc");
   assert.equal(r.type, "oc_docs");
   assert.equal(r.fields.docs, undefined);
+});
+
+/* El archivo de la carta lleva el mes en que se hizo: la fecha de arriba
+   de todo y, si no está, la de la solicitud. Un plazo de la carta no es su fecha. */
+test("Eligibility Letter: la fecha de la carta, o la de la solicitud si no está arriba", () => {
+  const date = (t) => X.extract(t, "document.pdf", "oc").fields.fechaElig;
+  assert.equal(date(fixture("Eligibility Letter")), "11/14/2026");
+  assert.equal(date(fixture("OC Eligibility Notice Docs")), "11/17/2022");
+  assert.equal(date(fixture("OC Eligibility Notice Initials")), "11/22/2026");
+  const en = fixture("OC Eligibility Notice");
+  const enApp = en.replace("Application date: November 4, 2026", "Application date: November 3, 2026");
+  assert.equal(date(enApp), "11/04/2026");
+  assert.equal(date(enApp.replace(/^November 4, 2026$/m, "")), "11/03/2026");
+  const es = fixture("OC Eligibility Notice ES").replace(/^18 de noviembre de 2026$/m, "");
+  assert.equal(date(es.replace("Fecha de la solicitud: 18 de noviembre", "Fecha de la solicitud: 17 de noviembre")), "11/17/2026");
+  assert.equal(date(en.replace(/^November 4, 2026$/m, "").replace("Application date: November 4, 2026", "Application date:")), undefined);
+});
+
+/* El App Summary impreso desde el navegador trae arriba el día en que se
+   imprimió ("1/16/26, 12:38 PM Review your application"); el que baja de
+   HealthCare.gov, en sus primeras líneas ("…in your application as of
+   Monday, November 16th 2026", la fecha a veces en la línea de abajo, y
+   también escaneado): su archivo lleva ese mes. El de HealthSherpa no trae
+   su fecha (el archivo lleva la de la nota), y una fecha de nacimiento o de
+   un HRA no lo es. */
+test("App Summary: la fecha en que se imprimió desde el navegador o se bajó de HealthCare.gov", () => {
+  const date = (t) => X.extract(t, "document.pdf", "oc").fields.fechaApp;
+  const page = fixture("OC App Summary Not Applying");
+  assert.equal(date(page), "01/16/2026");
+  assert.equal(date(page.replace(/Review your application$/gm, "Revise su solicitud")), "01/16/2026");
+  /* con el encabezado separado del título por la columna */
+  assert.equal(date(fixture("OC App Summary 2024 Counselor")), "11/24/2023");
+  assert.equal(date(fixture("OC App Summary OCR")), "11/03/2026");
+  assert.equal(date(fixture("OC App Summary OCR Family")), "11/21/2026");
+  assert.equal(date(fixture("OC App Summary Household")), "11/16/2026");
+  /* el encabezado del navegador manda sobre el texto */
+  assert.equal(date("1/16/26, 12:38 PM Review your application\n" + fixture("OC App Summary Household")), "01/16/2026");
+  for (const name of ["OC App Summary HealthSherpa", "OC App Summary Review Page", "App Summary"]) {
+    assert.equal(date(fixture(name)), undefined, name);
+  }
+});
+
+/* la misma fecha, para renombrar los archivos guardados con el nombre de antes */
+test("docDate: el día en que se hizo la carta o el App Summary, del texto", () => {
+  assert.equal(X.docDate(fixture("OC Eligibility Notice ES"), "eligibility"), "11/18/2026");
+  assert.equal(X.docDate(fixture("Eligibility Letter"), "eligibility"), "11/14/2026");
+  assert.equal(X.docDate(fixture("OC App Summary Not Applying"), "appsummary"), "01/16/2026");
+  assert.equal(X.docDate(fixture("OC App Summary OCR"), "appsummary"), "11/03/2026");
+  assert.equal(X.docDate(fixture("OC App Summary HealthSherpa"), "appsummary"), "");
+  /* la fecha de la carta no es la de un App Summary, ni al revés */
+  assert.equal(X.docDate(fixture("OC Eligibility Notice ES"), "appsummary"), "");
+  assert.equal(X.docDate(fixture("OC App Summary Not Applying"), "eligibility"), "");
+  assert.equal(X.docDate("", "eligibility"), "");
 });
 
 test("los documentos de Obamacare de antes se siguen reconociendo sin el nombre del archivo", () => {

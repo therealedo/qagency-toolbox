@@ -482,6 +482,20 @@
            find(doc, /(?:cobertura(?:[ \t]+m[eé]dica)?|solicitud|a[nñ]o del plan)[ \t]*:?[ \t]+(?:de[ \t]+|para[ \t]+|del[ \t]+)?(20[2-4]\d)\b/i);
   }
 
+  /* La fecha de la carta de elegibilidad, sola en su línea arriba de todo
+     ("November 4, 2026", "18 de noviembre de 2026") y, si no está, la de la
+     solicitud ("Application date:", "Fecha de la solicitud:"). Su archivo
+     lleva ese mes. Un plazo de la carta ("By February 20, 2027, …") no
+     es su fecha. */
+  var DATE_LINE = /^\s*(?:[A-Za-zÁÉÍÓÚáéíóú]{3,12}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+de\s+[A-Za-zÁÉÍÓÚáéíóú]{3,12}\s+del?\s+\d{4})\s*$/;
+  function noticeDate(doc) {
+    for (var i = 0; i < doc.lines.length && i < 15; i++) {
+      var d = DATE_LINE.test(doc.lines[i]) ? U.parseDateWords(doc.lines[i]) : "";
+      if (d) { return d; }
+    }
+    return U.parseDateWords(find(doc, /(?:Application[ \t]+date|Fecha[ \t]+de[ \t]+(?:la[ \t]+)?solicitud)[ \t]*:[ \t]*([^\n]{0,40})/i));
+  }
+
   /* Tipo de inconsistencia (como en config.MKPL_DOCS) según las palabras
      que usa la carta del Mercado. */
   var DOC_KINDS = [
@@ -640,6 +654,7 @@
     var f = {};
     f.appId = appId(doc);
     doc = noticePart(doc);
+    f.fechaElig = noticeDate(doc);
     /* "Estimated 2027 income used to determine eligibility" */
     f.anio = planYear(doc) || find(doc, /\bEstimated[ \t]+(20[2-4]\d)[ \t]+income\b/i) ||
       find(doc, /\bIngresos[ \t]+estimados[ \t]+(?:del?[ \t]+|para[ \t]+el[ \t]+)?(20[2-4]\d)\b/i);
@@ -1172,6 +1187,8 @@
        solo espacio: "Agent or Broker Edit"), y en cada página el encabezado
        y el pie del navegador ("1/16/26, 12:38 PM Review your application" y
        la dirección con "5/7"), que pueden caer entre un rótulo y su dato */
+    /* ese día es el del App Summary: su archivo lleva ese mes */
+    f.fechaApp = appPrintDate(doc);
     doc = makeDoc(doc.lines.filter(function (l) { return !PRINT_FURNITURE.test(l); })
       .map(function (l) { return l.replace(/(\S)\s+(Edit|Editar)$/, "$1"); }).join("\n"));
     f.appId = appId(doc);
@@ -1402,6 +1419,25 @@
     }).filter(Boolean);
   }
 
+  /* el encabezado del navegador dice el día en que se imprimió la página */
+  var PRINT_DATE = /^\s*(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+\d{1,2}:\d{2}\s*[AP]M\s+(?:Review your application|Revise su solicitud)\s*$/i;
+  /* el resumen que baja de HealthCare.gov lo dice arriba: "…in your
+     application as of Monday, November 16th 2026 at 10:05 AM" (la fecha
+     puede seguir en la línea de abajo) */
+  var AS_OF = /\bapplication\s+as\s+of\s+(?:[A-Za-z]+day,?\s+)?([A-Za-z]{3,12}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})/i;
+  function appPrintDate(doc) {
+    var out = "";
+    doc.lines.some(function (l) { var m = l.match(PRINT_DATE); out = m ? U.parseDate(m[1]) : ""; return !!out; });
+    if (!out) { var m = AS_OF.exec(doc.flat); out = m ? U.parseDateWords(m[1]) : ""; }
+    return out;
+  }
+  /* El día en que se hizo un App Summary ("appsummary") o una carta de
+     elegibilidad ("eligibility"), del texto del documento; vacío si no lo
+     dice. Sirve para renombrar los archivos guardados con el nombre de antes. */
+  function docDate(text, kind) {
+    var doc = makeDoc(String(text || ""));
+    return kind === "eligibility" ? noticeDate(noticePart(doc)) : appPrintDate(doc);
+  }
   var PRINT_FURNITURE = /^\s*(\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}\s*[AP]M\s+(Review your application|Revise su solicitud)\s*$|https?:\/\/\S+\s+\d+\/\d+\s*$)/i;
 
   /* Quién pide cobertura: los nombres debajo de "Applying for health
@@ -2372,7 +2408,12 @@
 
   var SIGNALS = {
     mc_soa: [[/scope of (sales )?appointment/i, 4], [/alcance de la cita/i, 4], [/\bSOA\b/, 1],
-      [/products? (to be )?discussed|productos (a|que se) (tratar|discutir)/i, 1]],
+      [/products? (to be )?discussed|productos (a|que se) (tratar|discutir)/i, 1],
+      /* el SOA en español: "Formulario de Confirmación de Temas a Tratar", con
+         el "Representante de Ventas con Licencia" y la "Fecha en que se
+         realizará la cita" (sin el título, como lo lee a veces el OCR, bastan
+         los dos) */
+      [/confirmaci[oó]n de (los )?temas a tratar/i, 4], [/representantes? de ventas con licencia/i, 2], [/realizar[aá] la cita/i, 2]],
     mc_app: [[MBI_RE, 3], [/medicare (number|claim)|n[uú]mero de medicare/i, 2], [/H-PBP|\b[HR]\d{4}\s?-\s?\d{3}\b/i, 2],
       [/election period|per[ií]odo de elecci[oó]n/i, 2], [/\bpart(e)? [AB]\b/i, 1],
       [/medicare advantage|\b(MAPD|D-SNP|C-SNP|PDP)\b/i, 1],
@@ -2611,7 +2652,7 @@
   }
 
   var api = {
-    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText,
+    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText, docDate: docDate,
     TYPES: TYPES, makeDoc: makeDoc, quotePlans: quotePlans
   };
   root.QA = root.QA || {};

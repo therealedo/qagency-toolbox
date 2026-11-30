@@ -6,7 +6,7 @@
    datos de los clientes nunca salen de la página. */
 "use strict";
 
-const VERSION = "1.33.14";
+const VERSION = "1.33.15";
 const CACHE = "qa-toolbox-" + VERSION;
 const SHELL = [
   "./",
@@ -20,6 +20,7 @@ const SHELL = [
   "js/sheetpdf.js",
   "js/report.js",
   "js/extract.js",
+  "js/rename.js",
   "js/ocr.js",
   "js/app.js",
   "vendor/pdfjs/pdf.min.js",

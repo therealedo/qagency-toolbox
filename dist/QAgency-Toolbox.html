@@ -733,6 +733,24 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 .netdir-kinds > summary { cursor: pointer; color: var(--brand); font-size: 12.5px; font-weight: 600; padding: 2px 0 4px 170px; }
 .netdir-kinds[open] { display: grid; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .netdir-kind .netdir-line { padding-left: 14px; font-size: 13px; }
+/* Nombres de antes: lo que se va a renombrar, con su nombre nuevo */
+.rename { display: grid; gap: 8px; margin-top: 4px; }
+.rename .set-sub { margin-bottom: 0; }
+.rename .muted { margin: 0; }
+.rename-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.rename-status:empty { display: none; }
+.rename-list { display: grid; max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; }
+.rename-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 7px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.rename-row:last-child { border-bottom: 0; }
+.rename-row input { margin-top: 3px; }
+.rename-body { display: grid; gap: 1px; min-width: 0; font-size: 13px; line-height: 1.4; }
+.rename-old { color: var(--ink-3); overflow-wrap: anywhere; }
+.rename-new { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.rename-meta { color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
+.rename-why { color: var(--warn); font-size: 12px; }
+.rename-row.is-ok .rename-old { text-decoration: line-through; }
+.rename-row.is-ok .rename-why { color: var(--ink-2); }
+#renameGo { justify-self: start; }
 @media (max-width: 560px) {
   .netdir-kinds > summary { padding-left: 0; }
   .netdir-row { grid-template-columns: minmax(0, 1fr) auto minmax(52px, auto); }
@@ -1761,6 +1779,17 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
           </div>
           <p class="sign-warn" id="netDirLost" role="status" hidden></p>
           <div class="netdirs" id="netDirBox"></div>
+          <div class="rename" id="renameBox" hidden>
+            <h4 class="set-sub">Nombres de antes</h4>
+            <p class="muted">Hasta la versión 1.33.14 el App Summary y la carta de elegibilidad se guardaban con solo el año del plan («Diaz, Beatriz - OC_App Summary 2027.pdf»). Ahora llevan el año y el mes en que se hicieron («… 2026 NOV.pdf»): la fecha que dice el documento o, si no la dice, el día en que se guardó. Esto busca los de antes en las carpetas de OC y sus subcarpetas, y muestra el nombre nuevo de cada uno antes de renombrar.</p>
+            <div class="rename-actions">
+              <button class="btn small" type="button" id="renameScan">Buscar en las carpetas de OC</button>
+              <button class="link-btn" type="button" id="renamePick">Buscar en otra carpeta…</button>
+            </div>
+            <p class="muted rename-status" id="renameStatus" role="status" aria-live="polite"></p>
+            <div class="rename-list" id="renameList" hidden></div>
+            <button class="btn small primary" type="button" id="renameGo" hidden>Renombrar</button>
+          </div>
           <h4 class="set-sub" id="sobDirHead">Summary of Benefits</h4>
           <p class="muted" id="sobDirHelp">La carpeta con los Summary of Benefits, nombrados por el Plan ID (HIOS), por ejemplo SBC-49004FL0010031-05-2027.pdf. Solo se lee: la herramienta no escribe en ella. Sirve para «Copiar adjuntos» en la sección Network.</p>
           <div class="netdirs" id="sobDirBox">
@@ -1894,7 +1923,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 (function (root) {
   "use strict";
 
-  var VERSION = "1.33.14";
+  var VERSION = "1.33.15";
   /* De aquí la herramienta instalada lee el número de la última versión (y
      nada más). La política de seguridad de index.html solo permite esta
      dirección, y el actualizador de Windows usa el mismo repositorio. */
@@ -2239,8 +2268,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
           ] }
       ],
       network: [
-        { k: "appsummary", label: "App Summary", file: "OC_App Summary", date: "plan" },
-        { k: "eligibility", label: "Eligibility Letter", file: "OC_EligibilityNotice", date: "plan" },
+        { k: "appsummary", label: "App Summary", file: "OC_App Summary", date: "app" },
+        { k: "eligibility", label: "Eligibility Letter", file: "OC_EligibilityNotice", date: "elig" },
         { k: "plans", label: "My Plans & Programs", file: "OC_My Plans & Programs {carrier}", date: "effective" },
         { k: "payment", label: "Pago", file: "Payment Confirmation - OC_{carrier}", date: "payment" },
         { k: "consent", label: "Consent", file: "OC_Consent {carrier}", date: "note" },
@@ -4947,15 +4976,17 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var base = U.parseDate(d.fecha) || U.today();
     var dates = {
       note: base,
+      /* el App Summary y la carta de elegibilidad llevan el mes en que se
+         hicieron: el que dice el documento y, si no lo dice, el de la nota */
+      app: U.parseDate(d.fechaApp) || base,
+      elig: U.parseDate(d.fechaElig) || base,
       effective: U.parseDate(d.efectiva) || base,
       soa: U.parseDate(d.soaFecha) || base,
       payment: U.parseDate(d.pagoFecha) || base,
       termination: U.parseDate(d.fechaTermino) || base
     };
-    /* año del plan: el del campo, si no el de la cobertura y si no el de la nota */
-    var planYear = /^\d{4}$/.test(val(d.anio)) ? val(d.anio) : dates.effective.split("/")[2];
     return networkOf(d).map(function (n) {
-      var when = n.date === "plan" ? planYear : U.yearMonth(dates[n.date] || base);
+      var when = U.yearMonth(dates[n.date] || base);
       var name = who + (n.k === "plans" ? groupNames : "") + " - " + n.file.replace("{carrier}", carrier).replace("{product}", product) + " " + when + (n.suffix || "");
       return { k: n.k, label: n.label, name: U.stripAccents(name).replace(/[\\/:*?"<>|]/g, "") };
     });
@@ -4992,6 +5023,85 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       if (fn) { out.push(fn); }
     });
     return out.length ? "_" + out.join("_") : "";
+  }
+
+  /* Los nombres con que se guardan los archivos de una clase (k). El App
+     Summary y la carta de elegibilidad, cada uno con su propia fecha (la que
+     dice ese documento o, si no la dice, la de la nota), aunque haya dos en
+     la nota; dos con el mismo nombre llevan " (2)", " (3)"… */
+  var OWN_DATE = { appsummary: "fechaApp", eligibility: "fechaElig" };
+  function saveNames(d, k, files) {
+    var seen = {};
+    return (files || []).map(function (f) {
+      var field = OWN_DATE[k], dd = d;
+      if (field) {
+        dd = Object.assign({}, d);
+        dd[field] = (f && f.res && f.res.fields && f.res.fields[field]) || "";
+      }
+      var hit = buildFileNames(dd).filter(function (x) { return x.k === k; })[0];
+      var name = hit ? hit.name : "";
+      seen[name] = (seen[name] || 0) + 1;
+      return seen[name] > 1 ? name + " (" + seen[name] + ")" : name;
+    });
+  }
+
+  /* ----------------------------------------------- nombres de antes -- */
+
+  /* Hasta la 1.33.14 el App Summary y la carta de elegibilidad de Obamacare
+     llevaban solo el año del plan ("Diaz, Beatriz - OC_App Summary 2027.pdf",
+     o con " (2)" si se guardaron dos). Ahora llevan el año y el mes en que
+     se hicieron ("… 2026 NOV.pdf"). */
+  var OLD_DOC = /^(.+ - OC_)(App Summary|EligibilityNotice) (20\d{2})((?: \(\d{1,3}\))?\.[A-Za-z0-9]{1,5})$/;
+  function oldDocName(name) {
+    var m = OLD_DOC.exec(String(name || ""));
+    return m ? { head: m[1], doc: m[2], kind: m[2] === "App Summary" ? "appsummary" : "eligibility", year: +m[3], tail: m[4] } : null;
+  }
+  /* Qué archivos renombrar. items: todos los archivos encontrados, cada uno
+     con name, path (la subcarpeta) y, los de nombre viejo, docDate (la fecha
+     que dice el documento) y fileDate (el día en que se guardó). La fecha
+     del documento manda; sin ella, la del archivo, que solo se marca si
+     puede ser de ese año del plan (de octubre del año anterior a diciembre:
+     el Open Enrollment empieza en noviembre). No se marca si en la misma
+     carpeta ya hay un archivo con el nombre nuevo, o si dos quedarían con el
+     mismo (Windows no distingue mayúsculas). Cada fila: name, path, kind,
+     nuevo, fecha, fuente ("documento" o "archivo"), motivo (por qué no se
+     marca), choque (el nombre nuevo está tomado: no se puede marcar) y
+     marcar. */
+  function planRenames(items) {
+    var names = {}, rows = [];
+    function key(path, name) { return String(path || "") + "/" + String(name || "").toLowerCase(); }
+    (items || []).forEach(function (it) { names[key(it.path, it.name)] = true; });
+    (items || []).forEach(function (it) {
+      var o = oldDocName(it.name);
+      if (!o) { return; }
+      var fromDoc = U.parseDate(it.docDate), when = fromDoc || U.parseDate(it.fileDate);
+      var row = { name: it.name, path: it.path || "", kind: o.kind, nuevo: "", fecha: when, fuente: fromDoc ? "documento" : "archivo", motivo: "", choque: false, marcar: false };
+      rows.push(row);
+      if (!when) { row.motivo = "No se sabe cuándo se hizo"; return; }
+      row.nuevo = o.head + o.doc + " " + U.yearMonth(when) + o.tail;
+      var y = +when.slice(-4), mo = +when.slice(0, 2);
+      /* el nombre tomado manda: con él no se puede renombrar, ni a mano */
+      if (names[key(row.path, row.nuevo)]) {
+        row.motivo = "Ya hay un archivo con el nombre nuevo"; row.choque = true;
+      } else if (!fromDoc && !(y === o.year || (y === o.year - 1 && mo >= 10))) {
+        row.motivo = "El archivo se guardó en " + U.yearMonth(when) + ", que no es del plan " + o.year + ": revísalo";
+      }
+    });
+    var dest = {};
+    rows.forEach(function (r) {
+      if (!r.nuevo) { return; }
+      var k = key(r.path, r.nuevo);
+      (dest[k] = dest[k] || []).push(r);
+    });
+    Object.keys(dest).forEach(function (k) {
+      if (dest[k].length < 2) { return; }
+      dest[k].forEach(function (r) {
+        if (!r.choque) { r.motivo = "Otro archivo quedaría con el mismo nombre"; }
+        r.choque = true;
+      });
+    });
+    rows.forEach(function (r) { r.marcar = !!r.nuevo && !r.motivo; });
+    return rows;
   }
 
   /* ------------------------------------------------------------- avisos -- */
@@ -5402,7 +5512,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     tablaAjena: tablaAjena,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,
-    buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, warnings: warnings, cambios: cambios,
+    buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, saveNames: saveNames, oldDocName: oldDocName, planRenames: planRenames, warnings: warnings, cambios: cambios,
     autoTaskId: autoTaskId, taskById: taskById, outcomeOf: outcomeOf, lineOf: lineOf, gestionOf: gestionOf,
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
@@ -7229,6 +7339,20 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
            find(doc, /(?:cobertura(?:[ \t]+m[eé]dica)?|solicitud|a[nñ]o del plan)[ \t]*:?[ \t]+(?:de[ \t]+|para[ \t]+|del[ \t]+)?(20[2-4]\d)\b/i);
   }
 
+  /* La fecha de la carta de elegibilidad, sola en su línea arriba de todo
+     ("November 4, 2026", "18 de noviembre de 2026") y, si no está, la de la
+     solicitud ("Application date:", "Fecha de la solicitud:"). Su archivo
+     lleva ese mes. Un plazo de la carta ("By February 20, 2027, …") no
+     es su fecha. */
+  var DATE_LINE = /^\s*(?:[A-Za-zÁÉÍÓÚáéíóú]{3,12}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+de\s+[A-Za-zÁÉÍÓÚáéíóú]{3,12}\s+del?\s+\d{4})\s*$/;
+  function noticeDate(doc) {
+    for (var i = 0; i < doc.lines.length && i < 15; i++) {
+      var d = DATE_LINE.test(doc.lines[i]) ? U.parseDateWords(doc.lines[i]) : "";
+      if (d) { return d; }
+    }
+    return U.parseDateWords(find(doc, /(?:Application[ \t]+date|Fecha[ \t]+de[ \t]+(?:la[ \t]+)?solicitud)[ \t]*:[ \t]*([^\n]{0,40})/i));
+  }
+
   /* Tipo de inconsistencia (como en config.MKPL_DOCS) según las palabras
      que usa la carta del Mercado. */
   var DOC_KINDS = [
@@ -7387,6 +7511,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var f = {};
     f.appId = appId(doc);
     doc = noticePart(doc);
+    f.fechaElig = noticeDate(doc);
     /* "Estimated 2027 income used to determine eligibility" */
     f.anio = planYear(doc) || find(doc, /\bEstimated[ \t]+(20[2-4]\d)[ \t]+income\b/i) ||
       find(doc, /\bIngresos[ \t]+estimados[ \t]+(?:del?[ \t]+|para[ \t]+el[ \t]+)?(20[2-4]\d)\b/i);
@@ -7919,6 +8044,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
        solo espacio: "Agent or Broker Edit"), y en cada página el encabezado
        y el pie del navegador ("1/16/26, 12:38 PM Review your application" y
        la dirección con "5/7"), que pueden caer entre un rótulo y su dato */
+    /* ese día es el del App Summary: su archivo lleva ese mes */
+    f.fechaApp = appPrintDate(doc);
     doc = makeDoc(doc.lines.filter(function (l) { return !PRINT_FURNITURE.test(l); })
       .map(function (l) { return l.replace(/(\S)\s+(Edit|Editar)$/, "$1"); }).join("\n"));
     f.appId = appId(doc);
@@ -8149,6 +8276,25 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     }).filter(Boolean);
   }
 
+  /* el encabezado del navegador dice el día en que se imprimió la página */
+  var PRINT_DATE = /^\s*(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+\d{1,2}:\d{2}\s*[AP]M\s+(?:Review your application|Revise su solicitud)\s*$/i;
+  /* el resumen que baja de HealthCare.gov lo dice arriba: "…in your
+     application as of Monday, November 16th 2026 at 10:05 AM" (la fecha
+     puede seguir en la línea de abajo) */
+  var AS_OF = /\bapplication\s+as\s+of\s+(?:[A-Za-z]+day,?\s+)?([A-Za-z]{3,12}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})/i;
+  function appPrintDate(doc) {
+    var out = "";
+    doc.lines.some(function (l) { var m = l.match(PRINT_DATE); out = m ? U.parseDate(m[1]) : ""; return !!out; });
+    if (!out) { var m = AS_OF.exec(doc.flat); out = m ? U.parseDateWords(m[1]) : ""; }
+    return out;
+  }
+  /* El día en que se hizo un App Summary ("appsummary") o una carta de
+     elegibilidad ("eligibility"), del texto del documento; vacío si no lo
+     dice. Sirve para renombrar los archivos guardados con el nombre de antes. */
+  function docDate(text, kind) {
+    var doc = makeDoc(String(text || ""));
+    return kind === "eligibility" ? noticeDate(noticePart(doc)) : appPrintDate(doc);
+  }
   var PRINT_FURNITURE = /^\s*(\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}\s*[AP]M\s+(Review your application|Revise su solicitud)\s*$|https?:\/\/\S+\s+\d+\/\d+\s*$)/i;
 
   /* Quién pide cobertura: los nombres debajo de "Applying for health
@@ -9119,7 +9265,12 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 
   var SIGNALS = {
     mc_soa: [[/scope of (sales )?appointment/i, 4], [/alcance de la cita/i, 4], [/\bSOA\b/, 1],
-      [/products? (to be )?discussed|productos (a|que se) (tratar|discutir)/i, 1]],
+      [/products? (to be )?discussed|productos (a|que se) (tratar|discutir)/i, 1],
+      /* el SOA en español: "Formulario de Confirmación de Temas a Tratar", con
+         el "Representante de Ventas con Licencia" y la "Fecha en que se
+         realizará la cita" (sin el título, como lo lee a veces el OCR, bastan
+         los dos) */
+      [/confirmaci[oó]n de (los )?temas a tratar/i, 4], [/representantes? de ventas con licencia/i, 2], [/realizar[aá] la cita/i, 2]],
     mc_app: [[MBI_RE, 3], [/medicare (number|claim)|n[uú]mero de medicare/i, 2], [/H-PBP|\b[HR]\d{4}\s?-\s?\d{3}\b/i, 2],
       [/election period|per[ií]odo de elecci[oó]n/i, 2], [/\bpart(e)? [AB]\b/i, 1],
       [/medicare advantage|\b(MAPD|D-SNP|C-SNP|PDP)\b/i, 1],
@@ -9358,11 +9509,264 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   }
 
   var api = {
-    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText,
+    extract: extract, detect: detect, fileHint: fileHint, pdfToText: pdfToText, itemsToText: itemsToText, docDate: docDate,
     TYPES: TYPES, makeDoc: makeDoc, quotePlans: quotePlans
   };
   root.QA = root.QA || {};
   root.QA.extract = api;
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; }
+})(typeof window !== "undefined" ? window : globalThis);
+
+</script>
+<script>
+/* Q Agency Toolbox: renombra los App Summary y las cartas de elegibilidad
+   de Obamacare guardados con el nombre de antes (solo el año del plan:
+   "Diaz, Beatriz - OC_App Summary 2027.pdf") para que lleven el año y el mes
+   en que se hicieron ("… 2026 NOV.pdf"), como los nombra ahora la sección
+   Network.
+
+   Busca en las carpetas que se le den y en sus subcarpetas, lee la fecha
+   que dice cada documento (o, si no la dice, el día en que se guardó el
+   archivo) y renombra, en su misma carpeta, los que el agente confirme
+   (notes.planRenames dice cuáles). Usa las carpetas del navegador (File
+   System Access); en Node se prueba con carpetas de mentira.
+
+   Nunca se pisa ni se borra un archivo ajeno: antes de renombrar se
+   comprueba que el archivo es el mismo que se leyó al buscar y que nadie
+   tiene ya el nombre nuevo. Renombrar usa move() del archivo; si el
+   navegador no lo tiene (o no lo admite en esa carpeta), copia con el
+   nombre nuevo, comprueba que la copia tiene el mismo tamaño y recién
+   entonces borra el de antes. */
+(function (root) {
+  "use strict";
+
+  var N = (root.QA && root.QA.notes) || require("./notes.js");
+  var U = (root.QA && root.QA.util) || require("./util.js");
+  var X = (root.QA && root.QA.extract) || require("./extract.js");
+
+  /* como el Summary of Benefits: hasta seis niveles de subcarpetas */
+  var MAX_DEPTH = 6;
+  /* la fecha está arriba de la primera página: con dos basta */
+  var PAGES = 2;
+
+  function later(list, fn) {
+    return list.reduce(function (p, x, i) { return p.then(function () { return fn(x, i); }); }, Promise.resolve());
+  }
+  function same(a, b) {
+    if (a === b) { return Promise.resolve(true); }
+    return a && a.isSameEntry ? a.isSameEntry(b).catch(function () { return false; }) : Promise.resolve(false);
+  }
+  function sameAsAny(d, list) {
+    var hit = false;
+    return later(list, function (x) { return hit ? null : same(x, d).then(function (y) { hit = hit || y; }); }).then(function () { return hit; });
+  }
+
+  /* Las carpetas sin repetir. Una que está dentro de otra de la lista se
+     recorre como carpeta propia, con sus seis niveles, y la de afuera la
+     salta: así cada archivo sale una sola vez. */
+  function topDirs(dirs) {
+    var keep = [];
+    return later((dirs || []).filter(Boolean), function (d) {
+      return sameAsAny(d, keep).then(function (dup) { if (!dup) { keep.push(d); } });
+    }).then(function () { return keep; });
+  }
+
+  /* Todos los archivos de las carpetas y sus subcarpetas, cada uno con su
+     carpeta (dir), dónde está (where: la carpeta de arriba y la subcarpeta)
+     y una clave de carpeta única (path) */
+  function listFiles(dirs, onDir) {
+    var out = [];
+    return topDirs(dirs).then(function (tops) {
+      return later(tops, function (top, i) {
+        var others = tops.filter(function (t) { return t !== top; });
+        return walk(top, i + ":", top.name || "", 0, others);
+      });
+    }).then(function () { return out; });
+    function walk(dir, path, where, level, others) {
+      if (onDir) { onDir(where); }
+      var it = dir.values(), subs = [];
+      function next() {
+        return it.next().then(function (r) {
+          if (r.done) {
+            return later(subs, function (h) {
+              /* una carpeta elegida aparte se recorre por su cuenta */
+              return sameAsAny(h, others).then(function (own) {
+                if (!own) { return walk(h, path + "/" + h.name, where + "/" + h.name, level + 1, others); }
+              });
+            });
+          }
+          var h = r.value;
+          if (h.kind === "file") { out.push({ name: h.name, path: path, where: where, handle: h, dir: dir }); }
+          else if (h.kind === "directory" && level < MAX_DEPTH) { subs.push(h); }
+          return next();
+        });
+      }
+      return next();
+    }
+  }
+
+  /* El texto de las primeras páginas de un PDF, como lo arma la herramienta */
+  function pdfText(pdfjsLib) {
+    return function (file) {
+      return file.arrayBuffer().then(function (buf) {
+        return pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true }).promise;
+      }).then(function (pdf) {
+        var pages = [];
+        for (var i = 1; i <= Math.min(pdf.numPages, PAGES); i++) {
+          pages.push(pdf.getPage(i).then(function (pg) { return pg.getTextContent(); }));
+        }
+        return Promise.all(pages).then(function (cs) {
+          pdf.destroy();
+          return cs.map(function (c) { return X.itemsToText(c.items); }).join("\n\n");
+        }, function (e) { pdf.destroy(); throw e; });
+      });
+    };
+  }
+
+  /* Busca los archivos con el nombre de antes y propone el nombre nuevo.
+     opts.readText(file): el texto de un PDF (sin él, solo el día en que se
+     guardó); opts.onDir(where) y opts.onFile(i, n): para mostrar el avance.
+     Devuelve { rows, folders, files }: rows como notes.planRenames, cada una
+     con su archivo (handle), su carpeta (dir), dónde está (where) y cómo era
+     al leerlo (size, mtime). */
+  function scan(dirs, opts) {
+    opts = opts || {};
+    var folders = 0;
+    return listFiles(dirs, function (w) { folders++; if (opts.onDir) { opts.onDir(w, folders); } }).then(function (items) {
+      var old = items.filter(function (it) { return N.oldDocName(it.name); });
+      return later(old, function (it, i) {
+        if (opts.onFile) { opts.onFile(i + 1, old.length); }
+        return it.handle.getFile().then(function (file) {
+          it.size = file.size; it.mtime = file.lastModified;
+          it.fileDate = U.fmtDate(new Date(file.lastModified));
+          if (!opts.readText || !/\.pdf$/i.test(it.name)) { return; }
+          return opts.readText(file).then(function (text) {
+            it.docDate = X.docDate(text, N.oldDocName(it.name).kind);
+          }, function () { /* un PDF que no se puede leer usa el día en que se guardó */ });
+        }, function () { it.gone = true; });
+      }).then(function () {
+        var live = items.filter(function (it) { return !it.gone; });
+        var byKey = {};
+        live.forEach(function (it) { byKey[it.path + "/" + it.name] = it; });
+        var rows = N.planRenames(live).map(function (r) {
+          var it = byKey[r.path + "/" + r.name];
+          r.handle = it.handle; r.dir = it.dir; r.where = it.where; r.size = it.size; r.mtime = it.mtime;
+          return r;
+        });
+        return { rows: rows, folders: folders, files: live.length };
+      });
+    });
+  }
+
+  function exists(dir, name) {
+    return dir.getFileHandle(name).then(function () { return true; }, function (e) {
+      if (e && e.name === "NotFoundError") { return false; }
+      /* TypeMismatchError: hay una carpeta con ese nombre */
+      if (e && e.name === "TypeMismatchError") { return true; }
+      throw e;
+    });
+  }
+
+  /* un error de aquí: su mensaje se le muestra al agente tal cual */
+  function fail(msg, cause) { var e = new Error(msg); e.cause = cause; e.own = true; return e; }
+
+  /* Copia con el nombre nuevo y, solo si la copia quedó completa, borra el
+     de antes. El archivo nuevo se crea solo si nadie tiene ese nombre (justo
+     antes, y vacío al crearlo: si no, es de otro y no se toca). Si algo falla
+     antes de terminar, se quita la copia y el de antes queda como estaba. */
+  function copyThenDelete(row) {
+    var dir = row.dir, made = false;
+    return exists(dir, row.nuevo).then(function (taken) {
+      if (taken) { return "existe"; }
+      return row.handle.getFile().then(function (file) {
+        return dir.getFileHandle(row.nuevo, { create: true }).then(function (nh) {
+          return nh.getFile().then(function (blank) {
+            /* alguien lo guardó entre la comprobación y la creación: es suyo */
+            if (blank.size) { return "existe"; }
+            made = true;
+            return nh.createWritable().then(function (w) {
+              return w.write(file).then(function () { return w.close(); }, function (e) {
+                return Promise.resolve(w.abort && w.abort()).catch(function () {}).then(function () { throw e; });
+              });
+            }).then(function () { return nh.getFile(); }).then(function (copy) {
+              if (copy.size !== file.size) { throw fail("La copia quedó incompleta; el archivo de antes no se tocó"); }
+              return "copiado";
+            });
+          });
+        }).catch(function (e) {
+          if (!made) { throw e; }
+          return dir.removeEntry(row.nuevo).then(function () { throw e; }, function () {
+            var x = fail("Quedó un archivo incompleto con el nombre nuevo: bórralo. El de antes no se tocó", e);
+            x.leftover = true;
+            throw x;
+          });
+        }).then(function (st) {
+          if (st !== "copiado") { return st; }
+          return dir.removeEntry(row.name).then(function () { return "ok"; }, function (e) {
+            var x = fail("Quedó la copia con el nombre nuevo, pero no se pudo borrar el de antes", e);
+            x.copied = true;
+            throw x;
+          });
+        });
+      });
+    });
+  }
+
+  /* El archivo es el mismo que se leyó al buscar (mismo tamaño y fecha) */
+  function unchanged(row) {
+    if (row.size == null && row.mtime == null) { return Promise.resolve(true); }
+    return row.handle.getFile().then(function (f) {
+      return (row.size == null || f.size === row.size) && (row.mtime == null || f.lastModified === row.mtime);
+    }, function () { return false; });
+  }
+
+  /* Renombra un archivo en su carpeta: "ok", "existe" (ya hay uno con el
+     nombre nuevo: no se toca nada), "falta" (ya no está) o "cambio" (cambió
+     desde que se buscó: no se toca, hay que buscar otra vez). */
+  function renameOne(row) {
+    var dir = row.dir, h = row.handle;
+    return exists(dir, row.name).then(function (here) {
+      if (!here) { return "falta"; }
+      return unchanged(row).then(function (ok) {
+        if (!ok) { return "cambio"; }
+        return exists(dir, row.nuevo).then(function (taken) {
+          if (taken) { return "existe"; }
+          if (typeof h.move !== "function") { return copyThenDelete(row); }
+          return h.move(row.nuevo).then(function () { return "ok"; }, function (e) {
+            /* si de todos modos quedó con el nombre nuevo, listo */
+            return exists(dir, row.name).then(function (still) {
+              if (!still) {
+                return exists(dir, row.nuevo).then(function (moved) {
+                  if (moved) { return "ok"; }
+                  throw fail("El archivo no está ni con el nombre de antes ni con el nuevo", e);
+                });
+              }
+              /* move() no se admite en esa carpeta: se copia. Cualquier otro
+                 error (abierto en otro programa, sin permiso, la red) se dice
+                 y no se toca nada. */
+              if (e && e.name === "NotSupportedError") { return copyThenDelete(row); }
+              throw e;
+            });
+          });
+        });
+      });
+    });
+  }
+
+  /* Renombra las filas, una por una. Devuelve cada fila con su resultado
+     (estado "ok", "existe", "falta", "cambio" o "error", y el error). */
+  function apply(rows, onRow) {
+    var out = [];
+    return later(rows || [], function (row, i) {
+      return renameOne(row).then(function (st) { return { row: row, estado: st }; }, function (e) {
+        return { row: row, estado: "error", error: e };
+      }).then(function (r) { out.push(r); if (onRow) { onRow(r, i + 1, rows.length); } });
+    }).then(function () { return out; });
+  }
+
+  var api = { scan: scan, apply: apply, renameOne: renameOne, listFiles: listFiles, pdfText: pdfText };
+  root.QA = root.QA || {};
+  root.QA.rename = api;
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
 })(typeof window !== "undefined" ? window : globalThis);
 
@@ -11137,6 +11541,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     each(box.querySelectorAll("[data-net-dir-line]"), function (d) {
       if (N.docKinds(d.dataset.netDirLine).some(function (x) { return netDirs[d.dataset.netDirLine + ":" + x.k]; })) { d.open = true; }
     });
+    renderRename();
     queueSettingsNav();
   }
   /* la carpeta de un archivo de la línea de ahora (o de la que se diga: un
@@ -11179,12 +11584,12 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       });
   }
   function saveToNetwork(keys, btn) {
-    var names = {};
-    N.buildFileNames(data()).forEach(function (f) { names[f.k] = f.name; });
     var jobs = [];
     keys.forEach(function (k) {
-      savableFiles(k).forEach(function (f, i) {
-        jobs.push({ k: k, file: f.file, name: N.safeFileName(names[k] + (i ? " (" + (i + 1) + ")" : "")) + fileExt(f.name) });
+      /* cada App Summary y carta de elegibilidad con su propia fecha */
+      var list = savableFiles(k), names = N.saveNames(data(), k, list);
+      list.forEach(function (f, i) {
+        jobs.push({ k: k, file: f.file, name: N.safeFileName(names[i]) + fileExt(f.name) });
       });
     });
     if (!jobs.length) { return; }
@@ -11464,6 +11869,144 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       pickSobDir().catch(function (err) { if (!err || err.name !== "AbortError") { toast("No se pudo usar esa carpeta."); } });
     });
     $("sobDirClear").addEventListener("click", clearSobDir);
+  }
+
+  /* ------------------------------------------------ nombres de antes --
+     Los App Summary y las cartas de elegibilidad guardados con solo el año
+     del plan pasan a llevar el año y el mes en que se hicieron (QA.rename).
+     Se busca en las carpetas de OC (la de cada documento, la de la línea o
+     la general) o en otra que se elija, y se muestra el nombre nuevo de cada
+     uno antes de renombrar: solo se renombra lo marcado. */
+  var REN = { rows: null, dirs: [], busy: false };
+  function renameDirs() {
+    var out = [];
+    ["appsummary", "eligibility"].forEach(function (k) {
+      var d = N.netDirFor(netDirs, "oc", k).dir;
+      if (d && out.indexOf(d) < 0) { out.push(d); }
+    });
+    return out;
+  }
+  function renameSay(msg) { $("renameStatus").textContent = msg || ""; }
+  /* el aviso va dentro de Ajustes: el toast queda detrás del diálogo */
+  function renameProblem(e, what) {
+    if (e && e.name === "AbortError") { return; }
+    renameSay(e && e.needsClick
+      ? "Chrome necesita otro clic para pedir el permiso de la carpeta «" + e.dirName + "». Haz clic otra vez en " + what + "."
+      : "No hay permiso para cambiar los archivos de esa carpeta. Elígela otra vez en Ajustes.");
+  }
+  var REN_RESULT = {
+    ok: "Renombrado",
+    existe: "No se tocó: ya hay un archivo con el nombre nuevo",
+    falta: "Ya no está en la carpeta",
+    cambio: "No se tocó: cambió desde que se buscó. Busca otra vez"
+  };
+  /* lo que volver a intentar no arregla queda sin marcar */
+  function renameClosed(r) {
+    return r.estado === "ok" || r.estado === "existe" || r.estado === "falta" || r.estado === "cambio" ||
+      (r.estado === "error" && !!r.final);
+  }
+  function renameMarked() {
+    return (REN.rows || []).filter(function (r) { return r.marcar && r.nuevo && !renameClosed(r); });
+  }
+  function renderRename() {
+    var box = $("renameBox");
+    box.hidden = !canSave;
+    if (!canSave) { return; }
+    var dirs = renameDirs();
+    $("renameScan").disabled = REN.busy || !dirs.length;
+    $("renameScan").title = dirs.length ? "" : "Elige primero la carpeta General (o la de OC)";
+    $("renamePick").disabled = REN.busy;
+    var list = $("renameList"), rows = REN.rows || [];
+    list.textContent = "";
+    list.hidden = !rows.length;
+    rows.forEach(function (r, i) {
+      var row = el("label", "rename-row" + (r.estado ? " is-" + r.estado : ""));
+      var cb = el("input");
+      cb.type = "checkbox"; cb.checked = !!r.marcar && !renameClosed(r); cb.dataset.renameRow = i;
+      cb.disabled = REN.busy || !r.nuevo || r.choque || renameClosed(r);
+      row.appendChild(cb);
+      var body = el("span", "rename-body");
+      body.appendChild(el("span", "rename-old", r.name));
+      body.appendChild(el("span", "rename-new", r.nuevo ? "→ " + r.nuevo : "Sin nombre nuevo"));
+      body.appendChild(el("span", "rename-meta", r.where + " · " + (r.fuente === "documento" ? "fecha del documento" : "día en que se guardó")));
+      var why = r.estado ? r.nota : r.motivo;
+      if (why) { body.appendChild(el("span", "rename-why", why)); }
+      row.appendChild(body);
+      list.appendChild(row);
+    });
+    var n = renameMarked().length, go = $("renameGo");
+    go.hidden = !rows.length;
+    go.disabled = REN.busy || !n;
+    go.textContent = !n ? "Renombrar" : n === 1 ? "Renombrar 1 archivo" : "Renombrar " + n + " archivos";
+  }
+  function renameScan(dirs) {
+    if (REN.busy || !dirs.length) { return Promise.resolve(); }
+    REN.busy = true; REN.rows = null; REN.dirs = dirs;
+    renameSay("Buscando…");
+    renderRename();
+    var R = window.QA.rename;
+    return R.scan(dirs, {
+      readText: window.pdfjsLib ? R.pdfText(window.pdfjsLib) : null,
+      onDir: function (w, n) { renameSay("Buscando… " + n + (n === 1 ? " carpeta" : " carpetas")); },
+      onFile: function (i, n) { renameSay("Leyendo la fecha de cada documento… " + i + " de " + n); }
+    }).then(function (r) {
+      REN.rows = r.rows;
+      var where = r.folders === 1 ? "1 carpeta" : r.folders + " carpetas";
+      if (!r.rows.length) { renameSay("No hay archivos con el nombre de antes (" + where + ", " + r.files + " archivos)."); return; }
+      var marked = r.rows.filter(function (x) { return x.marcar; }).length;
+      renameSay((r.rows.length === 1 ? "1 archivo" : r.rows.length + " archivos") + " con el nombre de antes en " + where + ". " +
+        (marked === r.rows.length ? "Revisa los nombres nuevos y renombra." : "Los que no están marcados dicen por qué: márcalos solo si el nombre nuevo está bien."));
+    }, function (e) {
+      renameSay("No se pudo leer la carpeta (" + ((e && e.name) || "error") + ").");
+    }).then(function () { REN.busy = false; renderRename(); });
+  }
+  function renameNote(res) {
+    if (REN_RESULT[res.estado]) { return REN_RESULT[res.estado]; }
+    var e = res.error || {};
+    if (e.own) { return e.message; }
+    return "No se pudo renombrar (" + (e.name || e.message || "error") + "). Revisa que no esté abierto en otro programa y vuelve a intentar";
+  }
+  function renameGo() {
+    var rows = renameMarked();
+    if (REN.busy || !rows.length) { return; }
+    /* ocupado desde el clic, antes de pedir el permiso: un doble clic no
+       renombra dos veces los mismos archivos */
+    REN.busy = true; renderRename();
+    N.grantDirs(REN.dirs, clickActive).then(function () {
+      return window.QA.rename.apply(rows, function (res, i, n) {
+        res.row.estado = res.estado; res.row.nota = renameNote(res);
+        /* la copia que quedó, o el resto incompleto: hay que verlo a mano */
+        res.row.final = !!(res.error && (res.error.copied || res.error.leftover));
+        renameSay("Renombrando… " + i + " de " + n);
+      }).then(function (res) {
+        var ok = res.filter(function (x) { return x.estado === "ok"; }).length, bad = res.length - ok;
+        renameSay((ok === 1 ? "Se renombró 1 archivo." : "Se renombraron " + ok + " archivos.") +
+          (bad ? " " + (bad === 1 ? "1 no se pudo" : bad + " no se pudieron") + ": cada uno dice por qué." : ""));
+      });
+    }).catch(function (e) { renameProblem(e, "Renombrar"); }).then(function () { REN.busy = false; renderRename(); });
+  }
+  function wireRename() {
+    $("renameScan").addEventListener("click", function () {
+      var dirs = renameDirs();
+      if (!dirs.length || REN.busy) { return; }
+      /* el permiso se pide con el clic; con él se puede renombrar después.
+         Mientras se pide, no se puede renombrar ni buscar otra vez. */
+      REN.busy = true; renderRename();
+      N.grantDirs(dirs, clickActive).then(function () { REN.busy = false; return renameScan(dirs); })
+        .catch(function (e) { REN.busy = false; renderRename(); renameProblem(e, "Buscar en las carpetas de OC"); });
+    });
+    $("renamePick").addEventListener("click", function () {
+      if (REN.busy) { return; }
+      window.showDirectoryPicker({ id: "qa-rename", mode: "readwrite" }).then(function (h) { return renameScan([h]); })
+        .catch(function (e) { if (!e || e.name !== "AbortError") { renameSay("No se pudo usar esa carpeta."); } });
+    });
+    $("renameList").addEventListener("change", function (e) {
+      var i = e.target.dataset && e.target.dataset.renameRow;
+      if (i == null || !REN.rows || !REN.rows[+i]) { return; }
+      REN.rows[+i].marcar = e.target.checked;
+      renderRename();
+    });
+    $("renameGo").addEventListener("click", renameGo);
   }
 
   function updateFileNames() {
@@ -14844,6 +15387,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     setupInstall();
     loadNetDirs();
     wireAttach();
+    wireRename();
     loadSobDir();
     wireReport();
     restoreReport();
