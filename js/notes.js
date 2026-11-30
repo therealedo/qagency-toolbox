@@ -1525,8 +1525,55 @@
   /* Un documento apartado (de otro cliente, otra compañía u otro número) no
      se guarda en el Network con el nombre de este caso. «Usar igual» le quita
      el aviso. */
-  function savableFiles(files, k) {
-    return (files || []).filter(function (f) { return !f.held && !!f.file && !!f.res && f.res.net === k; });
+  /* line: solo los documentos de esa línea (la pestaña en la que se está):
+     los de otra se guardan desde la suya, con sus nombres */
+  function savableFiles(files, k, line) {
+    return (files || []).filter(function (f) { return !f.held && !!f.file && !!f.res && f.res.net === k && (!line || fileLine(f) === line); });
+  }
+  /* La línea de un documento: la suya, o la de la pestaña en la que se usó
+     uno que no tiene (un recibo de pago). */
+  function fileLine(f) { return (f && f.res && f.res.line) || (f && f.lineFor) || ""; }
+
+  /* ------------------------------------------------ cada producto lo suyo --
+     Cada pestaña (Obamacare, Medicare, Suplementario) guarda su compañía,
+     plan, prima, pago (keys), con lo que dice de dónde salió cada uno, y sus
+     casillas del Network. st: { f, auto, rank, base } del caso. Al cambiar de
+     pestaña se guarda lo de la que se deja y se pone lo de la que se abre (o
+     lo de una nota nueva, fresh). Se mueven, no se copian. Devuelve lo que se
+     puso, o null si la pestaña empieza vacía. */
+  function swapLine(st, stash, from, to, keys, fresh) {
+    var snap = stash[to] || null, out = { f: {}, auto: {}, rank: {}, base: {}, net: st.f.net || {} };
+    keys.forEach(function (k) {
+      if (k in st.f) { out.f[k] = st.f[k]; }
+      ["auto", "rank", "base"].forEach(function (m) { if (k in st[m]) { out[m][k] = st[m][k]; } });
+      var src = snap ? snap.f : fresh;
+      if (k in src) { st.f[k] = src[k]; } else { delete st.f[k]; }
+      ["auto", "rank", "base"].forEach(function (m) { if (snap && k in snap[m]) { st[m][k] = snap[m][k]; } else { delete st[m][k]; } });
+    });
+    st.f.net = snap ? snap.net : {};
+    delete stash[to];
+    stash[from] = out;
+    return snap;
+  }
+  /* Al quitar un documento, las pestañas guardadas sueltan lo que llenaron
+     documentos (los que quedan lo vuelven a llenar al usarse otra vez): lo
+     escrito a mano y lo calculado se quedan. netKeys: las casillas que marcan
+     los documentos. */
+  function dropDocValues(snap, fresh, netKeys) {
+    Object.keys(snap.auto).forEach(function (k) {
+      if (snap.auto[k] !== true) { return; }
+      if (k in fresh) { snap.f[k] = fresh[k]; } else { delete snap.f[k]; }
+      delete snap.auto[k]; delete snap.rank[k];
+    });
+    snap.base = {};
+    if (Array.isArray(snap.f.planes)) { snap.f.planes = snap.f.planes.filter(function (p) { return !p.auto; }); }
+    (netKeys || []).forEach(function (k) { if (k) { snap.net[k] = false; } });
+  }
+  /* Con qué se compara un documento de otra línea: el cliente del caso y la
+     compañía y los números de esa pestaña (vacíos si no se abrió). */
+  function lineIdentity(f, snap) {
+    var p = (snap && snap.f) || {};
+    return { nombres: f.nombres, apellidos: f.apellidos, personas: f.personas, compania: val(p.compania), confirmacion: val(p.confirmacion), poliza: val(p.poliza), appId: "" };
   }
   /* Volver a leer un documento (el texto corregido en «Ver texto») hace otra
      entrada: sigue siendo el mismo archivo, que se guarda en el Network, con
@@ -2460,6 +2507,7 @@
     changeSheet: changeSheet,
     reportLines: reportLines,
     docConflicts: docConflicts, isOtherClient: isOtherClient, keepOtherClient: keepOtherClient, keepCaseFields: keepCaseFields, rereadEntry: rereadEntry,
+    fileLine: fileLine, swapLine: swapLine, dropDocValues: dropDocValues, lineIdentity: lineIdentity,
     tablaAjena: tablaAjena,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,

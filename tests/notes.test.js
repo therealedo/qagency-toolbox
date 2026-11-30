@@ -2886,3 +2886,64 @@ test("docConflicts: el mismo apellido sigue siendo del caso si es alguien del ho
   ok({ nombres: "JULIO", apellidos: "MENA DUARTE" }, supp, "oc");
   ok({ nombres: "JULIO", apellidos: "MENA DUARTE" }, doc({ nombres: "ALBA", apellidos: "MENA" }, "", "pay"), "supp");
 });
+
+test("swapLine: cada pestaña de producto guarda su compañía, plan, prima, pago y casillas", () => {
+  const keys = ["compania", "plan", "prima", "pagoMonto", "planes"];
+  const fresh = () => ({ compania: "", plan: "", prima: "", pagoMonto: "", planes: [{ compania: "", plan: "", prima: "", sel: false }] });
+  const st = { f: Object.assign(fresh(), { nombres: "ANA", anio: "2027", compania: "DELTA DENTAL", plan: "PPO", prima: "$20.00", net: { app: true } }),
+    auto: { compania: true, nombres: true }, rank: { compania: 3 }, base: { compania: "DELTA DENTAL", nombres: "ANA" } };
+  const stash = {};
+  /* la pestaña nueva empieza vacía; lo del cliente no se toca */
+  assert.equal(N.swapLine(st, stash, "supp", "oc", keys, fresh()), null);
+  assert.deepEqual([st.f.compania, st.f.plan, st.f.prima, st.f.nombres, st.f.anio], ["", "", "", "ANA", "2027"]);
+  assert.deepEqual(st.f.net, {});
+  assert.deepEqual([st.auto, st.rank, st.base], [{ nombres: true }, {}, { nombres: "ANA" }]);
+  assert.deepEqual(Object.keys(stash), ["supp"]);
+  /* lo de Obamacare, y de vuelta a Suplementario */
+  st.f.compania = "AMBETTER"; st.f.prima = "$1.00"; st.f.net.appsummary = true;
+  const snap = N.swapLine(st, stash, "oc", "supp", keys, fresh());
+  assert.equal(snap.f.compania, "DELTA DENTAL");
+  assert.deepEqual([st.f.compania, st.f.plan, st.f.prima], ["DELTA DENTAL", "PPO", "$20.00"]);
+  assert.deepEqual(st.f.net, { app: true });
+  assert.deepEqual([st.auto, st.rank, st.base], [{ nombres: true, compania: true }, { compania: 3 }, { nombres: "ANA", compania: "DELTA DENTAL" }]);
+  assert.deepEqual(Object.keys(stash), ["oc"]);
+  assert.deepEqual([stash.oc.f.compania, stash.oc.f.prima, stash.oc.net], ["AMBETTER", "$1.00", { appsummary: true }]);
+  /* se mueven: lo que se cambia después no toca lo guardado */
+  st.f.planes.push({ plan: "X" });
+  assert.equal(stash.oc.f.planes.length, 1);
+});
+
+test("dropDocValues: al quitar un documento, las otras pestañas sueltan lo que llenaron documentos", () => {
+  const fresh = () => ({ compania: "", plan: "", prima: "", efectiva: "", planes: [] });
+  const snap = { f: { compania: "AMBETTER", plan: "Gold", prima: "$5.00", efectiva: "01/01/2027", planes: [{ plan: "A", auto: true }, { plan: "B" }] },
+    auto: { compania: true, efectiva: "calc" }, rank: { compania: 2 }, base: { compania: "AMBETTER" }, net: { appsummary: true, app: true } };
+  N.dropDocValues(snap, fresh(), ["appsummary", ""]);
+  assert.deepEqual(snap.f, { compania: "", plan: "Gold", prima: "$5.00", efectiva: "01/01/2027", planes: [{ plan: "B" }] });
+  assert.deepEqual([snap.auto, snap.rank, snap.base, snap.net], [{ efectiva: "calc" }, {}, {}, { appsummary: false, app: true }]);
+});
+
+test("fileLine y savableFiles: un documento se guarda solo desde la pestaña de su línea", () => {
+  const app = { name: "a.pdf", file: {}, res: { line: "oc", net: "appsummary" } };
+  const pay = { name: "p.pdf", file: {}, res: { line: "", net: "payment" }, lineFor: "supp" };
+  assert.equal(N.fileLine(app), "oc");
+  assert.equal(N.fileLine(pay), "supp");
+  assert.equal(N.fileLine({ res: { line: "" } }), "");
+  assert.deepEqual(N.savableFiles([app], "appsummary", "supp"), []);
+  assert.deepEqual(N.savableFiles([app], "appsummary", "oc"), [app]);
+  assert.deepEqual(N.savableFiles([pay], "payment", "supp"), [pay]);
+  assert.deepEqual(N.savableFiles([pay], "payment", "oc"), []);
+  assert.deepEqual(N.savableFiles([app], "appsummary"), [app]);
+});
+
+test("lineIdentity: un documento de otra línea se compara con lo que tiene esa pestaña", () => {
+  const f = { nombres: "BEATRIZ", apellidos: "DIAZ", personas: [{ titular: true }], compania: "DELTA DENTAL", appId: "4412345678", poliza: "S1" };
+  const oc = { line: "oc", type: "oc_app", fields: { nombres: "BEATRIZ", apellidos: "DIAZ", compania: "OSCAR", appId: "4400000001" } };
+  /* sin nada en esa pestaña: solo el cliente */
+  assert.deepEqual(N.docConflicts(N.lineIdentity(f, null), "oc", oc), []);
+  assert.deepEqual(N.lineIdentity(f, null), { nombres: "BEATRIZ", apellidos: "DIAZ", personas: f.personas, compania: "", confirmacion: "", poliza: "", appId: "" });
+  /* lo escrito en Obamacare */
+  const snap = { f: { compania: "AMBETTER", confirmacion: "", poliza: "" } };
+  assert.deepEqual(N.docConflicts(N.lineIdentity(f, snap), "oc", oc), ["otra compañía (OSCAR, el caso es de AMBETTER)"]);
+  /* otro cliente sigue contando */
+  assert.equal(N.docConflicts(N.lineIdentity({ nombres: "ANA", apellidos: "RUIZ" }, null), "oc", oc).length, 1);
+});
