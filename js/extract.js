@@ -1600,16 +1600,17 @@
   }
 
   /* "beatriz.diaz@example.com"; uno mal leído por el OCR no pasa, salvo la
-     "@" leída como O, Q, © o ® delante de un correo conocido: en un email en
-     minúsculas sin "@" esa letra solo puede ser la "@" ("rodri92Ogmail.com") */
+     "@" leída como O, Q, E, © o ® delante de un correo conocido: en un email
+     en minúsculas sin "@" esa mayúscula solo puede ser la "@"
+     ("rodri92Ogmail.com", "rodri92Egmail.com") */
   var WEBMAIL = "(?:gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|ymail)\\.com";
-  var OCR_AT = new RegExp("(^|[\\s:<(])([a-z0-9][a-z0-9._%+-]*)[OQ©®](" + WEBMAIL + ")(?=$|[\\s>),;])");
+  var OCR_AT = new RegExp("(^|[\\s:<(])([a-z0-9][a-z0-9._%+-]*)[OQE©®](" + WEBMAIL + ")(?=$|[\\s>),;])");
   /* El OCR también puede meter un espacio dentro del email
      ("ana.ruiz1 86Ogmail.com"): si desde el principio de la celda cada pedazo
      tiene una letra y en cada corte hay un número a los dos lados, es un solo
      email. Una frase ("at help@…"), un teléfono o un "Apt3" delante no se
      unen. */
-  var AT_PART = new RegExp("@|[OQ©®]" + WEBMAIL);
+  var AT_PART = new RegExp("@|[OQE©®]" + WEBMAIL);
   var LOCAL_PART = /^[A-Za-z0-9._%+-]*[A-Za-z][A-Za-z0-9._%+-]*$/;
   /* El espacio puede caer justo antes de la "@" ("ana.ruiz7 Ogmail.com"). Solo
      se une si el valor empieza así: un pedazo en minúsculas y la "@" con un
@@ -1617,7 +1618,7 @@
      cortado ("@gmail.co m") o la cola de un email partido en otra celda dejan
      el campo vacío. */
   var LOWER_PART = /^[a-z0-9._%+-]*[a-z][a-z0-9._%+-]*$/;
-  var AT_WEBMAIL = new RegExp("^[@OQ©®]" + WEBMAIL + "(?=$|[>),;])");
+  var AT_WEBMAIL = new RegExp("^[@OQE©®]" + WEBMAIL + "(?=$|[>),;])");
   function joinEmail(cell, first) {
     var p = cell.split(" "), k = 0;
     while (k < p.length && !AT_PART.test(p[k])) { k++; }

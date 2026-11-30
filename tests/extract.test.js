@@ -984,6 +984,12 @@ test("App Summary leído con OCR: la @ leída como O delante de gmail.com se rec
   assert.equal(withEmail("laura92Ogmail.com"), "laura92@gmail.com");
   assert.equal(withEmail("laura.ramosQyahoo.com"), "laura.ramos@yahoo.com");
   assert.equal(withEmail("laura_r©hotmail.com"), "laura_r@hotmail.com");
+  /* o como E mayúscula */
+  assert.equal(withEmail("lauraramos235Egmail.com"), "lauraramos235@gmail.com");
+  assert.equal(withEmail("lauraramos1 86Egmail.com"), "lauraramos186@gmail.com");
+  assert.equal(withEmail("LAURAEgmail.com"), undefined);
+  assert.equal(withEmail("lauraEexample.com"), undefined);
+  assert.equal(withEmail("lauraegmail.com"), undefined);
   /* sin una letra que pase por la @, o con otro dominio, no se adivina */
   assert.equal(withEmail("laura92gmail.com"), undefined);
   assert.equal(withEmail("laura0gmail.com"), undefined);
