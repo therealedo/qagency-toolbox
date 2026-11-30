@@ -3349,10 +3349,11 @@
     /* sin documentos no queda nadie que se haya quitado de ellos */
     if (!S.files.length) { S.f.quitados = []; S.f.descartados = []; }
     /* las casillas del Network que marcó un documento se vuelven a marcar
-       solo si otro documento las marca, cada pestaña con las de sus
-       documentos (lo marcado a mano en otra pestaña se queda) */
+       solo si otro documento las marca, cada pestaña con las de los
+       documentos que se usaron en ella (lo marcado a mano en otra pestaña se
+       queda, y uno que nunca se usó no marcó nada) */
     function netOf(l) {
-      return [entry].concat(S.files).filter(function (f) { var fl = f.usedIn || N.fileLine(f); return !fl || fl === l; })
+      return [entry].concat(S.files).filter(function (f) { return f.usedIn === l; })
         .map(function (f) { return f.res && f.res.net; }).filter(Boolean);
     }
     netOf(S.line).forEach(function (k) { S.f.net[k] = false; });
@@ -3622,7 +3623,9 @@
     entry.text = text || "";
     var readable = entry.text.replace(/\s/g, "").length >= 40;
     if (words) { entry.words = words; }
-    readEntry(entry);
+    /* se lee para la pestaña en la que se usó o se soltó: leído para otra, un
+       recibo se quedaría con la compañía de esa otra línea */
+    readEntry(entry, entry.lineFor || entry.dropLine);
     entry.status = status || (readable ? "ok" : "scanned");
     useFile(entry);
     renderFiles();
