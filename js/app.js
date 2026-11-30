@@ -1768,8 +1768,10 @@
   function renameGo() {
     var rows = renameMarked();
     if (REN.busy || !rows.length) { return; }
+    /* ocupado desde el clic, antes de pedir el permiso: un doble clic no
+       renombra dos veces los mismos archivos */
+    REN.busy = true; renderRename();
     N.grantDirs(REN.dirs, clickActive).then(function () {
-      REN.busy = true; renderRename();
       return window.QA.rename.apply(rows, function (res, i, n) {
         res.row.estado = res.estado; res.row.nota = renameNote(res);
         /* la copia que quedó, o el resto incompleto: hay que verlo a mano */
@@ -1786,9 +1788,11 @@
     $("renameScan").addEventListener("click", function () {
       var dirs = renameDirs();
       if (!dirs.length || REN.busy) { return; }
-      /* el permiso se pide con el clic; con él se puede renombrar después */
-      N.grantDirs(dirs, clickActive).then(function () { return renameScan(dirs); })
-        .catch(function (e) { renameProblem(e, "Buscar en las carpetas de OC"); });
+      /* el permiso se pide con el clic; con él se puede renombrar después.
+         Mientras se pide, no se puede renombrar ni buscar otra vez. */
+      REN.busy = true; renderRename();
+      N.grantDirs(dirs, clickActive).then(function () { REN.busy = false; return renameScan(dirs); })
+        .catch(function (e) { REN.busy = false; renderRename(); renameProblem(e, "Buscar en las carpetas de OC"); });
     });
     $("renamePick").addEventListener("click", function () {
       if (REN.busy) { return; }
