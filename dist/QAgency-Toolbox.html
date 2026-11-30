@@ -671,6 +671,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 .tog::before { content: "+ "; }
 .tog.on { background: var(--brand-soft); color: var(--brand-ink); border: 1px solid var(--brand); font-weight: 650; }
 .tog.on::before { content: "✓ "; }
+.tog.ref::before { content: "→ "; }
 .person-inc { min-width: 72px; text-align: right; font-size: 12.5px; color: var(--ink-2); }
 .person-body {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px;
@@ -1893,7 +1894,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 (function (root) {
   "use strict";
 
-  var VERSION = "1.33.13";
+  var VERSION = "1.33.14";
   /* De aquí la herramienta instalada lee el número de la última versión (y
      nada más). La política de seguridad de index.html solo permite esta
      dirección, y el actualizador de Windows usa el mismo repositorio. */
@@ -2858,6 +2859,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
         ingreso: U.moneyNumber(p.ingreso), parentesco: val(p.parentesco),
         dependiente: typeof p.dependiente === "boolean" ? p.dependiente : null,
         estatus: val(p.estatus), estatusOtro: val(p.estatusOtro), sexo: val(p.sexo),
+        /* el programa del estado al que la envió el MKPL (Medicaid o CHIP) */
+        referido: val(p.referido),
         /* el lugar en d.personas y el código Q propio */
         idx: idx, codigoQ: val(p.codigoQ)
       };
@@ -2866,6 +2869,23 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   function enTaxes(d) { return personas(d).filter(function (p) { return p.taxes; }); }
   function conCobertura(d) { return personas(d).filter(function (p) { return p.cobertura; }); }
   function names(list) { return list.length ? " (" + list.map(function (p) { return p.first; }).join(", ") + ")" : ""; }
+  /* "Leo", "Leo y Noa", "Leo, Noa e Ivan" ("e" antes de un nombre que suena i) */
+  function lista(xs) {
+    if (xs.length < 2) { return xs[0] || ""; }
+    var last = xs[xs.length - 1];
+    return xs.slice(0, -1).join(", ") + (/^h?[ií](?![aeiouáéíóú])/i.test(last) ? " e " : " y ") + last;
+  }
+  /* Quienes el MKPL envió a Medicaid o CHIP y no piden cobertura del Mercado:
+     "El MKPL envió a Leo y Ivan a Medicaid y a Noa a CHIP." Si el agente le
+     vuelve a pedir cobertura a alguien, la nota ya no lo manda al estado. */
+  function referidos(d) {
+    var ps = personas(d).filter(function (p) { return p.referido && !p.cobertura; }), progs = [];
+    ps.forEach(function (p) { if (progs.indexOf(p.referido) < 0) { progs.push(p.referido); } });
+    if (!progs.length) { return ""; }
+    return "El MKPL envió " + progs.map(function (g) {
+      return "a " + lista(ps.filter(function (p) { return p.referido === g; }).map(function (p) { return p.first; })) + " a " + g;
+    }).join(" y ") + ".";
+  }
   /* Suplementario: quienes tienen cobertura, el titular como "el cliente" y
      los demás por su nombre de pila: "el cliente, Maria y Luis" */
   function cubiertos(d) {
@@ -3744,6 +3764,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       if (inc !== null) { raw("Income: " + moneyShort(inc) + "."); }
       if (tax.length) { raw("En taxes: " + tax.length + names(tax) + "."); }
       if (cov.length) { raw("Solicitan cobertura: " + cov.length + names(cov) + "."); }
+      if (referidos(d)) { raw(referidos(d)); }
       cambiosBlock(d, raw);
       if (d.periodo === "SEP") { add("Enrollment Period", "SEP" + (val(d.motivoSep) ? " - " + val(d.motivoSep) : "")); }
       var plans = planesOf(d);
@@ -3761,7 +3782,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     }
 
     /* App enviada, como el template OBAMACARE APP */
-    if (inc !== null || tax.length || cov.length) {
+    var ref = referidos(d);
+    if (inc !== null || tax.length || cov.length || ref) {
       var s = "";
       if (inc !== null) {
         var earners = tax.filter(function (p) { return p.ingreso && cuentaIngreso(d, p); });
@@ -3770,6 +3792,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       }
       if (tax.length) { s += (tax.length === 1 ? "Es " : "Son ") + tax.length + " en los taxes" + names(tax) + (cov.length ? " y " : "."); }
       if (cov.length) { s += cov.length + " pidiendo cobertura" + names(cov) + "."; }
+      if (ref) { s = s.trim() + " " + ref; }
       raw(s.trim());
     }
     notaHijos(d, raw);
@@ -3979,25 +4002,28 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     if (!all.length && val(d.plan)) {
       /* el nombre del plan, o su código al final ("myBlue Bronze (HSA) 2129"
          en FB/2027/HMO/2129.pdf); una palabra sin números no es un código */
-      var code = val(d.plan).split(/\s+/).pop().replace(/[()]/g, "");
-      var wants = [plainName(d.plan)].concat(/\d/.test(code) ? [plainName(code)] : []);
-      all = files.filter(function (it) { return wants.indexOf(plainName(it.name)) >= 0; })
-        .map(function (it) { return { variant: "", year: yearIn(it.name) || yearIn(it.path), byName: true, it: it }; });
+      var code = val(d.plan).split(/\s+/).pop().replace(/[()]/g, ""), byCode = /\d/.test(code) ? plainName(code) : "";
+      all = files.filter(function (it) { var n = plainName(it.name); return n === plainName(d.plan) || (byCode && n === byCode); })
+        .map(function (it) {
+          /* el código ("27M07-01C") es ese plan, nivel incluido; el nombre solo
+             ("Clarity Silver") puede ser de cualquier nivel */
+          return { variant: "", year: yearIn(it.name) || yearIn(it.path), byName: true, byCode: !!byCode && plainName(it.name) === byCode, it: it };
+        });
     }
     var year = String(planYearOf(d));
     if (all.some(function (x) { return x.year === year; })) { all = all.filter(function (x) { return !x.year || x.year === year; }); }
     if (p.variant && all.some(function (x) { return x.variant === p.variant; })) { all = all.filter(function (x) { return x.variant === p.variant; }); }
     return all.map(function (x) {
       var path = x.it.path || "";
-      return { key: (path ? path + "/" : "") + x.it.name, name: x.it.name, path: path, variant: x.variant, year: x.year, byName: !!x.byName,
-               label: x.byName ? "Por el nombre del plan" : C.CSR_VARIANTS[x.variant] || (x.variant ? "-" + x.variant : "Sin nivel") };
+      return { key: (path ? path + "/" : "") + x.it.name, name: x.it.name, path: path, variant: x.variant, year: x.year, byName: !!x.byName, byCode: !!x.byCode,
+               label: x.byCode ? "Por el código del plan" : x.byName ? "Por el nombre del plan" : C.CSR_VARIANTS[x.variant] || (x.variant ? "-" + x.variant : "Sin nivel") };
     }).sort(function (a, b) { return a.variant === b.variant ? (a.key < b.key ? -1 : 1) : (a.variant < b.variant ? -1 : 1); });
   }
   /* El archivo que se propone (su key): el nivel que traía el documento, si
      no el sugerido; con uno solo, ese, salvo una Plata hallada solo por el
      nombre, que puede ser de otro nivel. */
   function sobPick(matches, d) {
-    if (matches.length === 1) { return matches[0].byName && isSilver(d.plan) ? "" : matches[0].key; }
+    if (matches.length === 1) { return matches[0].byName && !matches[0].byCode && isSilver(d.plan) ? "" : matches[0].key; }
     var p = planHios(d), want = (p && p.variant) || csrSuggest(d);
     var hit = want && matches.filter(function (x) { return x.variant === want; })[0];
     return hit ? hit.key : "";
@@ -4119,6 +4145,11 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
      trae nombre y apellido) y que está en los taxes y pide cobertura. */
   function confirmMember(p, name) {
     p.orig = p.orig || {};
+    /* entró solo con el nombre de pila (la carta de elegibilidad): toma el
+       nombre completo, si nadie lo cambió a mano */
+    if (p.pila && !p.titular && words(name).length > 1 && words(name)[0] === words(p.nombre)[0] && same(p.nombre, p.orig.nombre)) {
+      p.nombre = upper(name); p.orig.nombre = p.nombre; delete p.pila;
+    }
     if (!p.titular && !("nombre" in p.orig) && words(name).length > 1 && words(p.nombre).length > 1) { p.orig.nombre = upper(name); }
     if (!("taxes" in p.orig)) { p.orig.taxes = true; p.orig.cobertura = true; }
   }
@@ -4161,7 +4192,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
      - `distintas`: la lista es la tabla de asegurados de una aplicación
        suplementaria, una fila por persona (ver `porFila`). */
   /* `sexo` ("a" / "o") no tiene campo en el hogar: sale en la hoja de cambios */
-  var HOGAR_KEYS = ["parentesco", "estatus", "ingreso", "dob", "sexo"];
+  /* `referido` (Medicaid o CHIP) sale en la nota */
+  var HOGAR_KEYS = ["parentesco", "estatus", "ingreso", "dob", "sexo", "referido"];
   var FLAG_KEYS = ["cobertura", "dependiente"];
   function sameValue(k, a, b) {
     if (k === "ingreso") { return U.moneyNumber(a) === U.moneyNumber(b); }
@@ -4253,6 +4285,41 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   function recordarFila(p, name) {
     p.filas = p.filas || [];
     if (!p.filas.some(function (x) { return sameName(x, name); })) { p.filas.push(upper(name)); }
+  }
+  /* Quienes el MKPL envió a Medicaid o CHIP (la carta de elegibilidad, My
+     Plans & Programs): no piden cobertura del Mercado, y `referido` dice a
+     qué programa van. Quien todavía no está en el hogar se agrega así. Va
+     con el rango del documento, que manda más que el App Summary. */
+  function mergeReferidos(f, list, rank) {
+    var r = rank == null ? 1 : rank, hogarPdf = f.hogarPdf, items = [];
+    f.personas = f.personas || [];
+    (list || []).forEach(function (x) {
+      var item = { nombre: val(x.nombre), cobertura: false, referido: x.programa }, w = words(item.nombre);
+      /* solo el nombre de pila (la carta de elegibilidad): vale si una sola
+         persona del hogar, el titular incluido, se llama así; con varias no
+         se sabe quién es (el titular y su hijo JR) */
+      if (w.length === 1) {
+        var mismos = f.personas.filter(function (p) { return words(personaLabel(f, p))[0] === w[0]; });
+        if (mismos.length > 1) { return; }
+        if (mismos.length && mismos[0].titular) { item.titular = true; } else if (mismos.length) { item.nombre = mismos[0].nombre; }
+      }
+      items.push(item);
+    });
+    var n = mergeHousehold(f, items, r);
+    /* la lista no es el hogar entero: no dice que el hogar vino de un documento */
+    if (hogarPdf === undefined) { delete f.hogarPdf; } else { f.hogarPdf = hogarPdf; }
+    /* quien entró al hogar por este documento también guarda su rango (un
+       App Summary usado después no le vuelve a pedir cobertura) y, si entró
+       solo con el nombre de pila, toma el nombre completo del primer
+       documento que lo traiga */
+    items.forEach(function (x) {
+      var p = findMember(f, x.nombre, x.titular);
+      if (!p || !p.auto) { return; }
+      p.filled = p.filled || {};
+      ["cobertura", "referido"].forEach(function (k) { if (p.filled[k] == null) { p.filled[k] = r; } });
+      if (words(p.nombre).length === 1) { p.pila = true; }
+    });
+    return n;
   }
   function mergeHousehold(f, list, rank, weak, distintas) {
     var n = 0, r = weak ? 0 : (rank == null ? 1 : rank);
@@ -5340,7 +5407,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
     personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, docKey: docKey,
-    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
+    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
     sobMatches: sobMatches, sobPick: sobPick, sobIdsIn: sobIdsIn,
@@ -7211,10 +7278,15 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var last = g > 0 ? isNames(doc.lines[g - 1]) : null;
     var firsts = g > 1 ? isNames(doc.lines[g - 2]) : null;
     /* debajo del nombre puede ir solo la inicial del apellido ("FRANK" /
-       "S"): la persona es su nombre, que es como se reconoce en el hogar */
+       "S"): la persona es su nombre, que es como se reconoce en el hogar.
+       Puede haber iniciales y apellidos enteros en la misma fila ("R  R
+       Garcia  R"): quien tiene el apellido entero lo lleva */
     var initials = !last && g > 0 && cellsAt(doc.lines[g - 1]);
-    if (initials && initials.length && initials.every(function (c) { return /^[A-Za-zÁÉÍÓÚÑ]\.?$/.test(c.text); })) {
-      return firsts && firsts.length === initials.length ? firsts.map(function (c) { return { name: c.text, col: c.col }; }) : [];
+    var initial = function (c) { return /^[A-Za-zÁÉÍÓÚÑ]\.?$/.test(c.text); };
+    if (initials && initials.length && initials.every(function (c) { return initial(c) || (!/[\d$:\/]/.test(c.text) && vName(c.text)); })) {
+      return firsts && firsts.length === initials.length ? firsts.map(function (c, k) {
+        return { name: initial(initials[k]) ? c.text : c.text + " " + initials[k].text, col: c.col };
+      }) : [];
     }
     if (!last) { return []; }
     if (firsts && firsts.length === last.length) {
@@ -7272,6 +7344,35 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     return docs;
   }
 
+  /* Quienes el Mercado envía a la agencia del estado porque pueden tener
+     Medicaid o CHIP: la fila "Likely eligible for Medicaid based on this
+     month's household income… We sent your information to your state
+     agency." ("Puede ser elegible para Medicaid según el ingreso familiar…
+     Enviamos esta información a su agencia estatal."), con el punto en la
+     misma línea o en las dos siguientes. "Likely not eligible" ("Puede que
+     no sea elegible") es lo contrario. */
+  var STATE_ROW = /^\s*(?:(?:likely|may be|probably)\s+eligible|may\s+qualify|eligible|puede\s+ser\s+elegible|probablemente\s+(?:es\s+)?elegible|elegible)\s+(?:for|para)\s+(medicaid|chip)\b/i;
+  function noBullets(l) { return String(l || "").replace(/\s{2,}[•●][\s•●]*$/, ""); }
+  function programOf(text) { return /\bchip\b|kidcare/i.test(text) && !/\bmedicaid\b/i.test(text) ? "CHIP" : "Medicaid"; }
+  function stateReferrals(doc) {
+    var people = noticePeople(doc), out = [];
+    doc.lines.forEach(function (l, i) {
+      var m = noBullets(l).match(STATE_ROW);
+      if (!m) { return; }
+      var cols = [];
+      /* la fila termina en la línea que acaba en punto */
+      for (var j = i; j <= i + 2 && j < doc.lines.length && !cols.length; j++) {
+        if (j > i && /\.\s*$/.test(noBullets(doc.lines[j - 1]))) { break; }
+        cols = bulletCols(doc.lines[j]);
+      }
+      rowPeople(people, cols).forEach(function (name) {
+        var nombre = U.collapse(name).toUpperCase();
+        if (nombre && !out.some(function (x) { return x.nombre === nombre; })) { out.push({ nombre: nombre, programa: programOf(m[1]) }); }
+      });
+    });
+    return out;
+  }
+
   /* La carta trae detrás la guía (MARKETPLACE ELIGIBILITY GUIDE): sus
      ejemplos hablan de ingresos y de documentos que nadie pidió. Los datos
      se buscan antes de la guía. */
@@ -7307,6 +7408,9 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     if (inc) { f.ingreso = U.parseMoney(inc[1]); }
     var size = find(doc, /household size (?:of|is|:)?\s*(\d{1,2})\b/i) || find(doc, /tama[nñ]o del hogar (?:de|es|:)?\s*(\d{1,2})\b/i);
     if (size) { f.hogar = size; }
+    /* quienes van a Medicaid o CHIP no piden cobertura del Mercado */
+    var ref = stateReferrals(doc);
+    if (ref.length) { f.referidos = ref; }
 
     /* Documentos que pide el Mercado: las filas de ACTION del aviso o, en
        otras cartas, por cada fila, la persona, el tipo y la fecha límite. Si
@@ -7358,6 +7462,14 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     return null;
   }
 
+  /* una línea que puede ser el nombre del plan: palabras, sin fechas, sin
+     montos ni paréntesis de beneficios, y que no es otra parte de la tarjeta */
+  function namePart(s) {
+    return !PLAN_STOP.test(s) && !datesIn(s).length && /[a-z]{3}/i.test(s) && s.indexOf("(") < 0 && !/\$\d/.test(s);
+  }
+  /* el código del plan solo ("27M07-01C") */
+  function planCode(s) { return /^[A-Z0-9][A-Z0-9\-]*$/.test(s) && /\d/.test(s); }
+
   /* from: la línea donde empieza a buscar (el plan siguiente de la misma
      página); el nombre no se busca más arriba de ella */
   function planAboveId(doc, from) {
@@ -7400,15 +7512,26 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
             chunk.unshift(pipe); top = q;
           }
         }
+        /* los beneficios empiezan en su propia línea ("($0 Deductible / …"):
+           el plan es la primera línea de arriba que no es menú ni botón
+           ("myBlue Essentials Silver 27M07-01C" / "Go to my plan benefits"),
+           o solo su código, con el nombre más arriba */
+        if (chunk[0].charAt(0) === "(") {
+          for (var b = top - 1; b >= 0 && b >= top - 3; b--) {
+            var line = nameCell(doc.lines[b]);
+            if (line === null) { continue; }
+            if (line && (namePart(line) || planCode(line))) { chunk.unshift(line); top = b; }
+            break;
+          }
+        }
         /* antes del paréntesis solo queda el código del plan ("27M07-01C"):
            el nombre está en la línea de arriba ("myBlue Essentials Silver") */
         var pre = chunk[0].split("(")[0].trim();
-        if (chunk[0].indexOf("(") > 0 && /^[A-Z0-9][A-Z0-9\-]*$/.test(pre) && /\d/.test(pre)) {
+        if (chunk[0].indexOf("(") !== 0 && planCode(pre)) {
           for (var a = top - 1; a >= 0 && a >= top - 3; a--) {
             var above = nameCell(doc.lines[a]);
             if (above === null) { continue; }
-            if (above && !PLAN_STOP.test(above) && !datesIn(above).length && /[a-z]{3}/i.test(above) &&
-                above.indexOf("(") < 0 && !/\$\d/.test(above)) { chunk.unshift(above); }
+            if (above && namePart(above)) { chunk.unshift(above); }
             break;
           }
         }
@@ -7678,6 +7801,39 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     return f;
   }
 
+  /* "Medicaid and CHIP coverage": la tabla Member / Eligibility/status de
+     quienes el Mercado envía a la agencia del estado ("Florida Medicaid
+     (Coverage) - State agency will contact you"). El nombre puede seguir en
+     las líneas de abajo, en su columna, y "Remove" puede ir en otra línea.
+     Quien el estado dijo que no ("Not eligible") no cuenta. */
+  var STATE_HEAD = /^\s*(?:Member|Miembro)(?:\s{2,}|\t)(?:Eligibility|Elegibilidad)\s*\/\s*(?:status|estado|estatus)\b/i;
+  var STATE_DENIED = /\b(?:not eligible|ineligible|denied|no (?:es )?elegible|denegad[oa]|negad[oa])\b/i;
+  var WORDS_ONLY = /^[A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+(?: [A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+)*$/;
+  function stateMembers(doc) {
+    var h = -1;
+    for (var i = 0; i < doc.lines.length && h < 0; i++) { if (STATE_HEAD.test(doc.lines[i])) { h = i; } }
+    if (h < 0) { return []; }
+    var at = cellsAt(doc.lines[h])[1].col - 2, rows = [], cur = null;
+    /* un salto de página deja líneas en blanco: no cortan la tabla. La
+       termina la primera línea que no es de ella ("Contact us", "Learn more
+       about Medicaid"): sin estado y sin un nombre en su columna */
+    for (var k = h + 1; k < doc.lines.length; k++) {
+      var l = doc.lines[k];
+      if (/^\s*(Contact us|Cont[aá]ctenos)\b/i.test(l)) { break; }
+      var cs = cellsAt(l).filter(function (c) { return !/^(remove|quitar|eliminar)$/i.test(c.text); });
+      if (!cs.length) { continue; }
+      var name = cs.filter(function (c) { return c.col < at; }).map(function (c) { return c.text; }).join(" ");
+      var status = cs.filter(function (c) { return c.col >= at; }).map(function (c) { return c.text; }).join(" ");
+      if (/\b(medicaid|chip|kidcare)\b/i.test(status) && vName(name)) { cur = { name: name, status: status }; rows.push(cur); continue; }
+      var more = !!name && WORDS_ONLY.test(name) && !!vName(name);
+      if (!cur || (!status && !more)) { if (rows.length) { break; } continue; }
+      if (more) { cur.name += " " + name; }
+      if (status) { cur.status += " " + status; }
+    }
+    return rows.filter(function (r) { return !STATE_DENIED.test(r.status); })
+      .map(function (r) { return { nombre: U.collapse(r.name).toUpperCase(), programa: programOf(r.status) }; });
+  }
+
   function extractPlans(doc) {
     var ended = terminatedPlans(doc);
     if (ended) { return ended; }
@@ -7750,6 +7906,9 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     if (/healthsherpa/i.test(doc.flat)) { f.plataforma = "HealthSherpa"; }
     else if (/healthcare\.gov|cuidadodesalud\.gov/i.test(doc.flat)) { f.plataforma = "MKPL"; }
     if (groups.length) { f.grupos = groups; }
+    /* quienes van a Medicaid o CHIP no piden cobertura del Mercado */
+    var ref = stateMembers(doc);
+    if (ref.length) { f.referidos = ref; }
     return f;
   }
 
@@ -10263,9 +10422,12 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
         tx.setAttribute("aria-pressed", p.taxes ? "true" : "false"); tx.title = "Está en la declaración de impuestos";
         tg.appendChild(tx);
       }
-      var cv = actBtn("cobertura", i, cancel ? "Se cancela" : "Cobertura", "tog" + (p.cobertura ? " on" : ""));
+      /* el MKPL la envió a Medicaid o CHIP: el botón apagado dice a cuál */
+      var ref = !cancel && !supp && !p.cobertura && U.collapse(p.referido);
+      var cv = actBtn("cobertura", i, cancel ? "Se cancela" : (ref || "Cobertura"), "tog" + (p.cobertura ? " on" : "") + (ref ? " ref" : ""));
       cv.setAttribute("aria-pressed", p.cobertura ? "true" : "false");
-      cv.title = cancel ? "Está en la póliza que se cancela" : (supp ? "Tiene cobertura" : "Pide cobertura");
+      cv.title = ref ? "El MKPL envió a " + personLabel(p) + " a " + ref + ": no pide cobertura del Mercado (clic para pedirla)"
+        : cancel ? "Está en la póliza que se cancela" : (supp ? "Tiene cobertura" : "Pide cobertura");
       tg.appendChild(cv);
       if (!cancel && !supp) { var inc = el("span", "person-inc num", U.parseMoney(p.ingreso) ? U.parseMoney(p.ingreso).replace(/\.00$/, "") : ""); inc.dataset.incFor = i; tg.appendChild(inc); }
       head.appendChild(tg);
@@ -11266,8 +11428,10 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       var notes = [];
       var chosen = matches.filter(function (m) { return m.key === pick; })[0];
       if (chosen && chosen.path) { notes.push("Está en la subcarpeta «" + chosen.path + "»: ábrela en la ventana de adjuntar antes de pegar."); }
-      if (matches.some(function (m) { return m.byName; })) {
+      if (matches.some(function (m) { return m.byName && !m.byCode; })) {
         notes.push("Ningún archivo trae el Plan ID " + planId + ": se buscó por el nombre del plan, que no dice el nivel de CSR. Ábrelo y revisa el % AV antes de copiar.");
+      } else if (matches.some(function (m) { return m.byCode; })) {
+        notes.push("Ningún archivo trae el Plan ID " + planId + ": se encontró por el código del plan, que es el del plan inscrito.");
       }
       if (matches.length > 1 && !hios.variant && !SOB.pick) {
         notes.push(suggest && suggest !== "01" ? "Sugerido por el ingreso del hogar frente a la línea de pobreza: revísalo con la Eligibility antes de copiar."
@@ -13080,7 +13244,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     }
     /* lo que va a las listas o a los selectores se aparta del resto */
     var special = {};
-    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila"].forEach(function (k) {
+    ["miembros", "ingreso", "hogar", "docs", "agente", "npn", "dob", "planes", "personas", "grupos", "titularCuenta", "titularPlan", "cancelacion", "procesoCancel", "nombreCuenta", "soloPila", "referidos"].forEach(function (k) {
       if (k in fields) { special[k] = fields[k]; delete fields[k]; }
     });
     /* "You've stopped your Marketplace coverage" (la renovación, Cancelada) o
@@ -13165,6 +13329,9 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       var ing = U.parseMoney(special.ingreso);
       if (ing) { applied += N.mergeHousehold(S.f, [{ titular: true, ingreso: ing }], rank, true); }
       if (special.hogar) { S.f.hogarDoc = special.hogar; }
+      /* quienes el MKPL envió a Medicaid o CHIP (la carta de elegibilidad, My
+         Plans & Programs): no piden cobertura, aunque el App Summary diga que sí */
+      if (special.referidos) { applied += N.mergeReferidos(S.f, special.referidos, rank); }
       if (special.docs) { applied += N.mergeDocs(S.f, special.docs, sent, S.files); }
     }
     /* Medicare: un documento con prima prende el interruptor de la prima */
