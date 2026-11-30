@@ -591,6 +591,13 @@ const OC_DOCS = {
   "OC My Plans & Programs Florida Blue": { type: "oc_plans", net: "plans", fields: { titularPlan: "ROSA FUENTES MORA",
     plan: "myBlue Silver 26M02-04C", planId: "30252FL0070062", prima: "$104.00", appId: "4412345680", miembros: "ROSA FUENTES MORA",
     nombres: "ROSA", apellidos: "FUENTES MORA", efectiva: "12/01/2026", estado: "Initial enrollment", compania: "FLORIDA BLUE", telCompania: "(800) 352-2583", anio: "2026" } },
+  /* los beneficios empiezan en su propia línea ("($0 Deductible / … / $20"),
+     con el menú en medio ("Communication" / "preferences") y cortados con
+     "…": el plan es la línea de arriba, pasando el botón "Go to my plan
+     benefits" */
+  "OC My Plans & Programs Benefits Line": { type: "oc_plans", net: "plans", fields: { titularPlan: "MARLEN QUIROZ",
+    plan: "myBlue Essentials Silver 27M07-01C", planId: "30252FL0210001", prima: "$134.21", appId: "4412345702", miembros: "MARLEN QUIROZ",
+    nombres: "MARLEN", apellidos: "QUIROZ", efectiva: "01/01/2027", estado: "Active", compania: "FLORIDA BLUE", telCompania: "(800) 352-2583", anio: "2027" } },
   /* el titular es el de la esquina de arriba ("Ramon     Menu") aunque salga
      segundo en Members, donde su fila trae las fechas encima del nombre */
   "OC My Plans & Programs Second Member": { type: "oc_plans", net: "plans", fields: { titularPlan: "RAMON DE LA PAZ",
@@ -1045,6 +1052,11 @@ test("App Summary: una persona cuyo nombre queda en la página siguiente a «Nam
     const t = base.replace("Name\nLuis Torres", "Name" + cut + "Luis Torres").replace("Name\nSofia Torres", "Name" + cut + "Sofia Torres");
     assert.deepEqual(X.extract(t, "document.pdf", "oc").fields.personas, all, JSON.stringify(cut));
   }
+});
+
+test("My Plans & Programs: con los beneficios en su propia línea y el código del plan solo, el nombre está más arriba", () => {
+  const t = fixture("OC My Plans & Programs Benefits Line").replace("myBlue Essentials Silver 27M07-01C", "myBlue Essentials Silver\n27M07-01C");
+  assert.equal(X.extract(t, "document.pdf", "oc").fields.plan, "myBlue Essentials Silver 27M07-01C");
 });
 
 /* El Mercado envía a la agencia del estado a quien puede tener Medicaid o

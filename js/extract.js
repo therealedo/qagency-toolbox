@@ -715,6 +715,14 @@
     return null;
   }
 
+  /* una línea que puede ser el nombre del plan: palabras, sin fechas, sin
+     montos ni paréntesis de beneficios, y que no es otra parte de la tarjeta */
+  function namePart(s) {
+    return !PLAN_STOP.test(s) && !datesIn(s).length && /[a-z]{3}/i.test(s) && s.indexOf("(") < 0 && !/\$\d/.test(s);
+  }
+  /* el código del plan solo ("27M07-01C") */
+  function planCode(s) { return /^[A-Z0-9][A-Z0-9\-]*$/.test(s) && /\d/.test(s); }
+
   /* from: la línea donde empieza a buscar (el plan siguiente de la misma
      página); el nombre no se busca más arriba de ella */
   function planAboveId(doc, from) {
@@ -757,15 +765,26 @@
             chunk.unshift(pipe); top = q;
           }
         }
+        /* los beneficios empiezan en su propia línea ("($0 Deductible / …"):
+           el plan es la primera línea de arriba que no es menú ni botón
+           ("myBlue Essentials Silver 27M07-01C" / "Go to my plan benefits"),
+           o solo su código, con el nombre más arriba */
+        if (chunk[0].charAt(0) === "(") {
+          for (var b = top - 1; b >= 0 && b >= top - 3; b--) {
+            var line = nameCell(doc.lines[b]);
+            if (line === null) { continue; }
+            if (line && (namePart(line) || planCode(line))) { chunk.unshift(line); top = b; }
+            break;
+          }
+        }
         /* antes del paréntesis solo queda el código del plan ("27M07-01C"):
            el nombre está en la línea de arriba ("myBlue Essentials Silver") */
         var pre = chunk[0].split("(")[0].trim();
-        if (chunk[0].indexOf("(") > 0 && /^[A-Z0-9][A-Z0-9\-]*$/.test(pre) && /\d/.test(pre)) {
+        if (chunk[0].indexOf("(") !== 0 && planCode(pre)) {
           for (var a = top - 1; a >= 0 && a >= top - 3; a--) {
             var above = nameCell(doc.lines[a]);
             if (above === null) { continue; }
-            if (above && !PLAN_STOP.test(above) && !datesIn(above).length && /[a-z]{3}/i.test(above) &&
-                above.indexOf("(") < 0 && !/\$\d/.test(above)) { chunk.unshift(above); }
+            if (above && namePart(above)) { chunk.unshift(above); }
             break;
           }
         }
