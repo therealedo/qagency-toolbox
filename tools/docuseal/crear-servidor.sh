@@ -84,15 +84,28 @@ fi
 
 # --- alerta ---
 # Alerta de presupuesto (avisa por correo al 50%, 90% y 100% de 20 USD), en la
-# cuenta de facturacion que paga el proyecto. No la repite si ya esta. Si no
-# la puede crear (hace falta administrar esa cuenta de facturacion), lo dice y
-# devuelve 1.
+# cuenta de facturacion que paga el proyecto. No la repite si ya esta: si no
+# puede ver las alertas que hay (falta permiso sobre esa cuenta de facturacion,
+# o Google no responde despues de tres intentos), no crea otra. Si no la puede
+# revisar o crear, lo dice y devuelve 1.
 alerta_de_gasto() {
-  local billing lista
+  local billing lista intento
   billing="$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)')"
   billing="${billing#billingAccounts/}"
-  if lista="$(gcloud billing budgets list --billing-account="$billing" --format='value(displayName)' 2>/dev/null)" \
-    && grep -qx "Firmas QAgency" <<<"$lista"; then
+  for intento in 1 2 3; do
+    if lista="$(gcloud billing budgets list --billing-account="$billing" --format='value(displayName)' 2>/dev/null)"; then
+      break
+    fi
+    lista=""
+    if [ "$intento" = 3 ]; then
+      echo "No se pudo revisar la alerta de gasto de la cuenta de facturacion $billing (falta permiso sobre esa"
+      echo "cuenta, o Google no respondio). No se crea otra para no repetirla: la revisa quien administra esa"
+      echo "cuenta (Facturacion > Presupuestos y alertas: Firmas QAgency, 20 USD, este proyecto)."
+      return 1
+    fi
+    sleep 10
+  done
+  if grep -qx "Firmas QAgency" <<<"$lista"; then
     return 0
   fi
   if ! gcloud billing budgets create --billing-account="$billing" --display-name="Firmas QAgency" \
