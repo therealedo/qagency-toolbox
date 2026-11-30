@@ -78,6 +78,12 @@
     var last = xs[xs.length - 1];
     return xs.slice(0, -1).join(", ") + (/^h?[ií](?![aeiouáéíóú])/i.test(last) ? " e " : " y ") + last;
   }
+  /* "Leo", "Leo o Noa", "Leo, Noa u Otto" ("u" antes de un nombre que suena o) */
+  function listaO(xs) {
+    if (xs.length < 2) { return xs[0] || ""; }
+    var last = xs[xs.length - 1];
+    return xs.slice(0, -1).join(", ") + (/^h?[oó]/i.test(last) ? " u " : " o ") + last;
+  }
   /* Quienes el MKPL envió a Medicaid o CHIP y no piden cobertura del Mercado:
      "El MKPL envió a Leo y Ivan a Medicaid y a Noa a CHIP." Si el agente le
      vuelve a pedir cobertura a alguien, la nota ya no lo manda al estado. */
@@ -443,9 +449,15 @@
     if (!pideCobertura(d) || !t || t.cobertura) { return null; }
     return personas(d).filter(function (p) { return !p.titular && p.cobertura && p.parentesco === "Cónyuge"; })[0] || null;
   }
+  /* quien da el nombre a los archivos en lugar del titular que no aplica:
+     su cónyuge, o quien tiene el código Q del único grupo (unSoloGrupo) */
+  function quienNombra(d) {
+    var uno = unSoloGrupo(d);
+    return spouseInstead(d) || (uno ? uno.lead : null);
+  }
   /* a nombre de quién van los archivos */
   function docName(d) {
-    var sp = spouseInstead(d);
+    var sp = quienNombra(d);
     return sp ? personZoho(d, sp.name, sp) : zohoName(d);
   }
   /* el nombre del miembro como está en el hogar (el agente pudo corregirlo) */
@@ -704,6 +716,23 @@
     });
   }
 
+  /* El titular de la cuenta no aplica (los hijos solos) y quienes sí están
+     en un solo grupo de cobertura: el padre, la madre o los dos, o una sola
+     persona. Es un +N: una línea del reporte y los archivos a nombre de
+     quien tiene el código Q; mientras nadie lo tiene, del primero, y la
+     casilla sale para todos (opciones). Los hermanos nunca comparten grupo:
+     varios sin un padre siguen con una línea cada uno. Con varios grupos,
+     los archivos siguen con el titular. */
+  function unSoloGrupo(d) {
+    if (!soloHijos(d)) { return null; }
+    var cov = conCobertura(d);
+    var raw = (Array.isArray(d.grupos) ? d.grupos : []).filter(function (g) { return g && (g.miembros || []).length; });
+    if (!cov.length || raw.length > 1) { return null; }
+    if (cov.length > 1 && !cov.some(function (p) { return p.parentesco === "Padre/Madre"; })) { return null; }
+    var con = cov.filter(function (p) { return codigoDe(p); });
+    return { lead: con[0] || cov[0], miembros: cov, opciones: con.length ? con : cov };
+  }
+
   /* Una línea del reporte por grupo de cobertura: la del grupo del titular a
      su nombre, la de otro grupo a nombre de su primer miembro, y +N los demás
      de ese grupo. Sin grupos, una línea; si el titular de la cuenta no aplica
@@ -744,6 +773,12 @@
                  delta: n > 1 ? "+" + (n - 1) : "", compania: g.compania, quien: mine ? t : ahora(pm) };
       });
     }
+    var uno = unSoloGrupo(d);
+    if (uno) {
+      var p = uno.lead;
+      return [{ name: personZoho(d, p.name, p), delta: memberDelta(d), quien: p, first: p.first, full: p.name, propio: true,
+                opciones: uno.opciones }];
+    }
     if (hijos && conCobertura(d).length) {
       return conCobertura(d).map(function (p) {
         return { name: personZoho(d, p.name, p), delta: "", quien: p, first: p.first, full: p.name, propio: true };
@@ -775,8 +810,12 @@
     return reportPeople(d).map(function (r) {
       var q = r.quien, suyo = q && !q.titular ? codigoDe(q) : "";
       var code = suyo || (r.propio && d.codigoTipo !== "New" && d.codigoTipo !== "Sin Code" ? "QXXXX" : reportCode(d));
+      /* opciones: las personas cuya casilla del código Q se ve para esta línea */
+      var opciones = r.opciones || (q ? [q] : []);
       return { code: code, name: r.name, delta: r.delta, compania: r.compania,
-               idx: q ? q.idx : -1, first: r.first, full: r.full, propio: !!r.propio, porOrden: !!r.porOrden };
+               idx: q ? q.idx : -1, first: r.first, full: r.full, propio: !!r.propio, porOrden: !!r.porOrden,
+               opciones: opciones.map(function (p) { return p.idx; }),
+               nombresOpciones: opciones.map(function (p) { return p.first; }) };
     });
   }
 
@@ -942,8 +981,14 @@
     if (!hijos.length) { return false; }
     var titular = U.titleCase(val(d.nombres) + " " + val(d.apellidos));
     if (titular) { raw("Titular de la cuenta: " + titular + " (sin cobertura)."); }
-    raw((esCancelacion(d) ? "Miembros en la cancelación: " : "Miembros con cobertura: ") + hijos.length + " (" +
-        hijos.map(function (r) { return U.titleCase(r.full) + " " + r.code; }).join(", ") + ").");
+    /* un solo grupo: una línea, pero se nombra a todos los del grupo */
+    var uno = unSoloGrupo(d);
+    var miembros = uno ? uno.miembros.map(function (p) {
+      var c = p === uno.lead ? hijos[0].code : codigoDe(p);
+      return U.titleCase(p.name) + (c ? " " + c : "");
+    }) : hijos.map(function (r) { return U.titleCase(r.full) + " " + r.code; });
+    raw((esCancelacion(d) ? "Miembros en la cancelación: " : "Miembros con cobertura: ") + miembros.length + " (" +
+        miembros.join(", ") + ").");
     return true;
   }
 
@@ -1117,7 +1162,7 @@
      titular que no aplica, el del titular sí lo lleva ("_Tomas_Income") y
      el del cónyuge, o sin persona, no. */
   function docTag(d, x) {
-    var sp = spouseInstead(d);
+    var sp = quienNombra(d);
     if (!sp) { return docTitular(d, x) ? "" : first(x.persona); }
     if (!val(x.persona) && !x.titular) { return ""; }
     if (docTitular(d, x)) { return first(d.nombres); }
@@ -2180,6 +2225,8 @@
   function planFileNames(d) {
     /* con los hijos solos la página es de quienes tienen la cobertura: van
        sus nombres de pila, con un plan o varios, también al cancelar */
+    /* un solo grupo: los archivos ya van a nombre de uno de ellos, como un +N */
+    if (unSoloGrupo(d)) { return ""; }
     var hijos = reportLines(d).filter(function (r) { return r.propio; });
     if (hijos.length) { return hijos.map(function (r) { return "_" + U.stripAccents(r.first); }).join(""); }
     var gs = gruposOf(d);
@@ -2356,7 +2403,7 @@
     if (!val(d.nombres) && !val(d.apellidos)) { w.push("Falta el nombre del cliente."); }
     /* My Plans & Programs solo trae el nombre de pila del titular que no
        aplica, y en una cancelación el de todos */
-    else if (d.line === "oc" && titularOf(d) && (esCancelacion(d) || !titularOf(d).cobertura) && !spouseInstead(d) &&
+    else if (d.line === "oc" && titularOf(d) && (esCancelacion(d) || !titularOf(d).cobertura) && !quienNombra(d) &&
              val(d.nombres) && !val(d.apellidos)) {
       w.push("Falta el apellido del titular (va en el nombre de los archivos).");
     }
@@ -2380,7 +2427,10 @@
       if (d.codigoTipo === "Q" && !val(d.codigoQ) && lineas.some(function (r) { return !r.propio && r.code === "QXXXX"; })) {
         w.push("Reporte: falta el código Q del cliente.");
       }
-      lineas.forEach(function (r) { if (r.propio && r.code === "QXXXX") { w.push("Reporte: falta el código Q de " + r.first + "."); } });
+      /* un solo grupo sin código todavía: el de cualquiera de ellos */
+      lineas.forEach(function (r) {
+        if (r.propio && r.code === "QXXXX") { w.push("Reporte: falta el código Q de " + listaO(r.nombresOpciones.length ? r.nombresOpciones : [r.first]) + "."); }
+      });
       var porOrden = lineas.filter(function (r) { return r.porOrden; });
       if (porOrden.some(function (r) { return porOrden.some(function (o) { return o.first === r.first && val(o.compania) !== val(r.compania); }); })) {
         w.push("Reporte: My Plans & Programs escribe igual a dos personas (" + porOrden[0].first + "): revisa la compañía de cada línea.");

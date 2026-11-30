@@ -2141,10 +2141,10 @@ test("grupos: la nota, el SMS y el email dicen lo que paga cada grupo y el plan 
   assert.match(N.buildNote(madre({ grupos: [] })), /\nPremium: \$78\.37\n/);
 });
 
-test("titular que no aplica: los archivos con su nombre; el reporte, a nombre de quien tiene la póliza", () => {
+test("titular que no aplica con un solo hijo en un solo grupo: los archivos y el reporte, a nombre de quien tiene la póliza", () => {
   const uno = hijos({ grupos: [{ plan: "Everyday Bronze", prima: "$0.00", miembros: ["LUCIA MENDEZ RIVAS"] }],
     personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "LUCIA MENDEZ RIVAS", parentesco: "Hijo/a", taxes: true, cobertura: true }] });
-  assert.equal(nameOf(uno, "plans"), "Mendez Rivas, Rosalba_Lucia - OC_My Plans & Programs Ambetter 2027 JAN");
+  assert.equal(nameOf(uno, "plans"), "Mendez Rivas, Lucia - OC_My Plans & Programs Ambetter 2027 JAN");
   assert.equal(N.buildReport(uno), "QXXXX - Mendez Rivas, Lucia - App OC Ambetter 2027 - Call (LI)");
 });
 
@@ -2552,13 +2552,15 @@ test("cancelación sin la titular en ningún plan: con un solo plan, la línea v
   assert.match(N.buildNote(uno), /Miembros en la cancelación: 1 \(Bruno Pardo QXXXX\)\./);
   /* con varios hijos, una línea cada uno */
   assert.deepEqual(reportNames(caso(["BRUNO PARDO", "ELIAN PARDO", "DARIO PARDO"])), ["Pardo, Bruno", "Pardo, Elian", "Pardo, Dario"]);
-  assert.equal(nameOf(uno, "plans"), "Pardo, Nadia_Bruno - OC_My Plans & Programs FB 2027 JAN CANCELLED");
+  /* uno solo: sus archivos, como en la app enviada */
+  assert.equal(nameOf(uno, "plans"), "Pardo, Bruno - OC_My Plans & Programs FB 2027 JAN CANCELLED");
   /* la titular en el plan, aunque siga en la póliza, conserva su línea */
   const enPlan = make({ line: "oc", outcome: "cancelada", codigoQ: "5678", compania: "FLORIDA BLUE", anio: "2027", nombres: "NADIA", apellidos: "PARDO",
     personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "BRUNO PARDO", taxes: true, cobertura: true }], grupos: [{ miembros: ["NADIA PARDO", "BRUNO PARDO"] }] });
   assert.equal(line(enPlan), "Pardo, Nadia");
-  /* sin el apellido de la titular, se avisa antes de copiar */
-  assert.ok(N.warnings(caso(["BRUNO PARDO"], { apellidos: "" }), "").some((w) => /apellido del titular/.test(w)));
+  /* sin el apellido de la titular, se avisa antes de copiar si va en los archivos */
+  assert.ok(N.warnings(caso(["BRUNO PARDO", "ELIAN PARDO"], { apellidos: "" }), "").some((w) => /apellido del titular/.test(w)));
+  assert.ok(!N.warnings(caso(["BRUNO PARDO"], { apellidos: "" }), "").some((w) => /apellido del titular/.test(w)));
   assert.ok(!N.warnings(uno, "").some((w) => /apellido del titular/.test(w)));
 });
 
@@ -2771,6 +2773,100 @@ test("hijos solos: My Plans & Programs lleva sus nombres de pila, con un plan o 
   assert.equal(nameOf(hijos({ grupos: [] }), "plans"), "Mendez Rivas, Rosalba_Lucia_Tomas_Pedro_Ines - OC_My Plans & Programs Ambetter 2027 JAN");
   /* los demás archivos, solo el titular */
   assert.ok(N.buildFileNames(hijos({ grupos: [] })).filter((f) => f.k !== "plans").every((f) => f.name.startsWith("Mendez Rivas, Rosalba - ")));
+});
+
+/* ------------------------------- un solo grupo sin el titular de la cuenta -- */
+
+/* La titular de la cuenta (Rosa) no aplica; sus padres sí, en un solo grupo
+   (un plan) de My Plans & Programs. Es un +1: una línea del reporte y los
+   archivos a nombre del padre o la madre que tiene el código Q. */
+const padres = (codes, extra) => make(Object.assign({
+  line: "oc", outcome: "enviada", gestion: "nueva", codigoQ: "1234", compania: "AMBETTER", anio: "2027", efectiva: "01/01/2027",
+  nombres: "ROSA", apellidos: "VEGA MORA", fecha: "11/30/2026",
+  personas: [
+    { titular: true, taxes: true, cobertura: false },
+    { nombre: "ELENA MORA DIAZ", parentesco: "Padre/Madre", taxes: true, cobertura: true, codigoQ: (codes || [])[0] || "" },
+    { nombre: "JORGE VEGA LUNA", parentesco: "Padre/Madre", taxes: true, cobertura: true, codigoQ: (codes || [])[1] || "" },
+    { nombre: "MIA SOTO VEGA", parentesco: "Hijo/a", taxes: true, cobertura: false }
+  ],
+  grupos: [{ miembros: ["ELENA MORA DIAZ", "JORGE VEGA LUNA"] }]
+}, extra));
+
+test("un solo grupo de padres: una línea +1 a nombre de quien tiene el código Q", () => {
+  assert.deepEqual(N.buildReport(padres(["", "777"])).split("\n"), ["Q777 - Vega Luna, Jorge - App OC Ambetter 2027 - Call (LI) +1"]);
+  assert.deepEqual(N.buildReport(padres(["555", ""])).split("\n"), ["Q555 - Mora Diaz, Elena - App OC Ambetter 2027 - Call (LI) +1"]);
+  /* sin código todavía: la primera, sin el código de la titular */
+  assert.deepEqual(N.buildReport(padres()).split("\n"), ["QXXXX - Mora Diaz, Elena - App OC Ambetter 2027 - Call (LI) +1"]);
+  /* sin los grupos de My Plans & Programs, los padres van juntos igual */
+  assert.deepEqual(N.buildReport(padres(["", "777"], { grupos: [] })).split("\n"), ["Q777 - Vega Luna, Jorge - App OC Ambetter 2027 - Call (LI) +1"]);
+  /* New o Sin Code escrito en la casilla de uno también lo elige */
+  assert.deepEqual(N.buildReport(padres(["", "new"])).split("\n"), ["New - Vega Luna, Jorge - App OC Ambetter 2027 - Call (LI) +1"]);
+});
+
+test("un solo grupo de padres: la casilla del código Q sale para los dos hasta que uno lo tiene", () => {
+  const casillas = (d) => N.reportLines(d).map((r) => [r.idx, r.opciones]);
+  assert.deepEqual(casillas(padres()), [[1, [1, 2]]]);
+  assert.deepEqual(casillas(padres(["", "777"])), [[2, [2]]]);
+  assert.deepEqual(casillas(padres(["555", ""])), [[1, [1]]]);
+  /* los dos con código: siguen las dos, para borrar el que sobra; vale el primero */
+  assert.deepEqual(casillas(padres(["555", "777"])), [[1, [1, 2]]]);
+  /* las demás líneas: la casilla de su persona */
+  assert.deepEqual(N.reportLines(hijos()).map((r) => r.opciones), [[1], [2], [3], [4]]);
+});
+
+test("un solo grupo de padres: el aviso pide el código de uno de los dos", () => {
+  assert.deepEqual(codeWarnings(padres()), ["Reporte: falta el código Q de Elena o Jorge."]);
+  assert.deepEqual(codeWarnings(padres(["", "777"])), []);
+  /* «u» antes de un nombre que suena con o */
+  const otto = padres([], { personas: padres().personas.map((p, i) => (i === 2 ? Object.assign({}, p, { nombre: "OTTO VEGA LUNA" }) : p)) });
+  assert.deepEqual(codeWarnings(otto), ["Reporte: falta el código Q de Elena u Otto."]);
+});
+
+test("un solo grupo de padres: los archivos van a nombre de quien tiene el código Q", () => {
+  const files = N.buildFileNames(padres(["", "777"]));
+  assert.ok(files.every((f) => f.name.startsWith("Vega Luna, Jorge - ")), files.map((f) => f.name).join("\n"));
+  assert.equal(nameOf(padres(["", "777"]), "plans"), "Vega Luna, Jorge - OC_My Plans & Programs Ambetter 2027 JAN");
+  assert.equal(nameOf(padres(["", "777"]), "appsummary"), "Vega Luna, Jorge - OC_App Summary 2027");
+  assert.equal(nameOf(padres(), "plans"), "Mora Diaz, Elena - OC_My Plans & Programs Ambetter 2027 JAN");
+  assert.equal(nameOf(padres(["", "777"], { grupos: [] }), "plans"), "Vega Luna, Jorge - OC_My Plans & Programs Ambetter 2027 JAN");
+  /* el apellido de la titular ya no va en los archivos: no se avisa */
+  assert.ok(!N.warnings(padres(["", "777"], { apellidos: "" }), "").some((w) => /apellido del titular/.test(w)));
+  /* Docs Submitted: sin etiqueta lo de quien da el nombre; con la suya lo de los demás */
+  const doc = (persona) => N.buildFileNames(padres(["", "777"], { docs: [{ cat: "immigration", persona, enviado: true }] })).filter((f) => /^docsub/.test(f.k))[0].name;
+  assert.equal(doc("JORGE VEGA LUNA"), "Vega Luna, Jorge - OC_Docs Submitted_Immigration status 2026 NOV");
+  assert.equal(doc("ELENA MORA DIAZ"), "Vega Luna, Jorge - OC_Docs Submitted_Elena_Immigration status 2026 NOV");
+  assert.equal(doc("ROSA VEGA MORA"), "Vega Luna, Jorge - OC_Docs Submitted_Rosa_Immigration status 2026 NOV");
+});
+
+test("un solo grupo con un solo hijo: los archivos y la línea van a su nombre", () => {
+  const d = make({ line: "oc", outcome: "enviada", gestion: "nueva", codigoQ: "1234", compania: "AMBETTER", anio: "2027", efectiva: "01/01/2027",
+    nombres: "NADIA", apellidos: "PARDO", fecha: "11/30/2026", grupos: [{ miembros: ["BRUNO PARDO"] }],
+    personas: [{ titular: true, taxes: true, cobertura: false }, { nombre: "BRUNO PARDO", parentesco: "Hijo/a", taxes: true, cobertura: true, codigoQ: "111" }] });
+  assert.deepEqual(N.buildReport(d).split("\n"), ["Q111 - Pardo, Bruno - App OC Ambetter 2027 - Call (LI)"]);
+  assert.ok(N.buildFileNames(d).every((f) => f.name.startsWith("Pardo, Bruno - ")), N.buildFileNames(d).map((f) => f.name).join("\n"));
+});
+
+test("un solo grupo de padres: la nota dice de quién es la cuenta y quiénes tienen la cobertura", () => {
+  assert.match(N.buildNote(padres(["", "777"])), /\nTitular de la cuenta: Rosa Vega Mora \(sin cobertura\)\.\nMiembros con cobertura: 2 \(Elena Mora Diaz, Jorge Vega Luna Q777\)\./);
+});
+
+test("un solo grupo de padres que se cancela: una línea +1 y los archivos de quien tiene el código", () => {
+  const d = padres(["", "777"], { outcome: "cancelada", gestion: "renovacion" });
+  assert.deepEqual(N.buildReport(d).split("\n"), ["Q777 - Vega Luna, Jorge - Renew OC Ambetter 2027_Cancelled - Call (LI) +1"]);
+  assert.equal(nameOf(d, "plans"), "Vega Luna, Jorge - OC_My Plans & Programs Ambetter 2027 JAN CANCELLED");
+});
+
+test("los padres en grupos separados siguen como antes: una línea por grupo y los archivos de la titular", () => {
+  const d = padres(["555", "777"], { grupos: [{ miembros: ["ELENA MORA DIAZ"] }, { miembros: ["JORGE VEGA LUNA"] }] });
+  assert.deepEqual(N.buildReport(d).split("\n").map((l) => l.split(" - ").slice(0, 2).join(" ")), ["Q555 Mora Diaz, Elena", "Q777 Vega Luna, Jorge"]);
+  assert.equal(nameOf(d, "plans"), "Vega Mora, Rosa_Elena_Jorge - OC_My Plans & Programs Ambetter 2027 JAN");
+  assert.equal(nameOf(d, "appsummary"), "Vega Mora, Rosa - OC_App Summary 2027");
+  /* el cónyuge con un hijo en el mismo grupo: a nombre del cónyuge, como antes */
+  const sp = conyuge("NORA LEE KENT", { personas: [{ titular: true, taxes: true, cobertura: false },
+    { nombre: "NORA LEE KENT", parentesco: "Cónyuge", sexo: "a", taxes: true, cobertura: true },
+    { nombre: "ANA ALVAREZ", parentesco: "Hijo/a", taxes: true, cobertura: true }], grupos: [{ miembros: ["NORA KENT", "ANA ALVAREZ"] }] });
+  assert.ok(N.buildFileNames(sp).every((f) => /^Kent, Nora Lee - /.test(f.name)), N.buildFileNames(sp).map((f) => f.name).join("\n"));
+  assert.equal(N.buildReport(sp), "Q4321 - Kent, Nora Lee - App OC FB 2027 - Call (LI) +1");
 });
 
 test("tablaAjena: un Jr escrito tras el nombre es el mismo Jr del final", () => {
