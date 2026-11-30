@@ -1,14 +1,14 @@
-/* Q Agency Toolbox: renombra los App Summary y las cartas de elegibilidad
-   de Obamacare guardados con el nombre de antes (solo el año del plan:
-   "Diaz, Beatriz - OC_App Summary 2027.pdf") para que lleven el año y el mes
-   en que se hicieron ("… 2026 NOV.pdf"), como los nombra ahora la sección
-   Network.
+/* Q Agency Toolbox: devuelve el año del plan a los App Summary y las cartas
+   de elegibilidad de Obamacare que la versión 1.33.15 renombró con el mes
+   en que se hicieron ("Diaz, Beatriz - OC_App Summary 2026 NOV.pdf" vuelve a
+   "… 2027.pdf"). En el Open Enrollment llevan solo el año del plan.
 
-   Busca en las carpetas que se le den y en sus subcarpetas, lee la fecha
-   que dice cada documento (o, si no la dice, el día en que se guardó el
-   archivo) y renombra, en su misma carpeta, los que el agente confirme
-   (notes.planRenames dice cuáles). Usa las carpetas del navegador (File
-   System Access); en Node se prueba con carpetas de mentira.
+   Busca en las carpetas que se le den y en sus subcarpetas los que tienen el
+   mes en el nombre, toma el día en que se guardó cada archivo (y, de los de
+   enero, la fecha que dice el documento) y renombra, en su misma carpeta,
+   los que el agente confirme (notes.planUndo dice cuáles y con qué año). Usa
+   las carpetas del navegador (File System Access); en Node se prueba con
+   carpetas de mentira.
 
    Nunca se pisa ni se borra un archivo ajeno: antes de renombrar se
    comprueba que el archivo es el mismo que se leyó al buscar y que nadie
@@ -102,32 +102,34 @@
     };
   }
 
-  /* Busca los archivos con el nombre de antes y propone el nombre nuevo.
-     opts.readText(file): el texto de un PDF (sin él, solo el día en que se
-     guardó); opts.onDir(where) y opts.onFile(i, n): para mostrar el avance.
-     Devuelve { rows, folders, files }: rows como notes.planRenames, cada una
-     con su archivo (handle), su carpeta (dir), dónde está (where) y cómo era
-     al leerlo (size, mtime). */
+  /* Busca los archivos con el mes en el nombre y propone el nombre con el año
+     del plan. opts.readText(file): el texto de un PDF, para el día de los de
+     enero (sin él, el día en que se guardó); opts.onDir(where) y
+     opts.onFile(i, n): para mostrar el avance. Devuelve { rows, folders,
+     files }: rows como notes.planUndo, cada una con su archivo (handle), su
+     carpeta (dir), dónde está (where) y cómo era al leerlo (size, mtime). */
   function scan(dirs, opts) {
     opts = opts || {};
     var folders = 0;
     return listFiles(dirs, function (w) { folders++; if (opts.onDir) { opts.onDir(w, folders); } }).then(function (items) {
-      var old = items.filter(function (it) { return N.oldDocName(it.name); });
+      var old = items.filter(function (it) { return N.monthDocName(it.name); });
       return later(old, function (it, i) {
         if (opts.onFile) { opts.onFile(i + 1, old.length); }
         return it.handle.getFile().then(function (file) {
           it.size = file.size; it.mtime = file.lastModified;
           it.fileDate = U.fmtDate(new Date(file.lastModified));
-          if (!opts.readText || !/\.pdf$/i.test(it.name)) { return; }
+          /* solo en enero hace falta el día: el Open Enrollment llega hasta el 15 */
+          var o = N.monthDocName(it.name);
+          if (o.month !== 1 || !opts.readText || !/\.pdf$/i.test(it.name)) { return; }
           return opts.readText(file).then(function (text) {
-            it.docDate = X.docDate(text, N.oldDocName(it.name).kind);
+            it.docDate = X.docDate(text, o.kind);
           }, function () { /* un PDF que no se puede leer usa el día en que se guardó */ });
         }, function () { it.gone = true; });
       }).then(function () {
         var live = items.filter(function (it) { return !it.gone; });
         var byKey = {};
         live.forEach(function (it) { byKey[it.path + "/" + it.name] = it; });
-        var rows = N.planRenames(live).map(function (r) {
+        var rows = N.planUndo(live).map(function (r) {
           var it = byKey[r.path + "/" + r.name];
           r.handle = it.handle; r.dir = it.dir; r.where = it.where; r.size = it.size; r.mtime = it.mtime;
           return r;
