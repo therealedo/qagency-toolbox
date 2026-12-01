@@ -276,6 +276,13 @@ body[data-view="tasks"] #btnNew, body[data-view="firmas"] #btnNew { display: non
 .formbar-count.is-done::before { background: var(--ok); }
 .formbar .btn kbd { margin-left: 2px; background: rgba(255, 255, 255, .18); border-color: transparent; color: inherit; }
 .formbar-all { margin-left: auto; font-size: 13px; }
+/* Suplementario con varias pólizas: cuál se ve; el punto dorado, datos leídos por revisar */
+.pol-bar { flex-basis: 100%; align-items: center; gap: 4px 8px; }
+.pol-item { display: inline-flex; align-items: center; gap: 2px; }
+.pol-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 12px; }
+.pol-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gold); flex: none; }
+.pol-add { display: block; margin-top: 6px; }
+.file .file-pol { flex: 0 1 auto; width: auto; max-width: 180px; min-width: 0; min-height: 26px; padding: 0 24px 0 8px; font-size: 12px; text-overflow: ellipsis; }
 
 /* ------------------------------------------------------------------- carril */
 
@@ -1394,6 +1401,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
             <div class="field-label" id="outcomeLabel">¿En qué quedó la gestión?</div>
             <div class="chips" id="outcomes" role="radiogroup" aria-labelledby="outcomeLabel"></div>
             <p class="picker-desc" id="outcomeDesc"></p>
+            <!-- Suplementario: otra póliza del cliente en la misma nota -->
+            <button type="button" class="link-btn pol-add" id="btnOtraPoliza" hidden>+ Otra póliza</button>
           </div>
         </section>
 
@@ -1421,6 +1430,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 
         <!-- revisar uno a uno lo leído de los documentos; abrir o cerrar todas las secciones -->
         <div class="formbar" id="formBar">
+          <!-- Suplementario con dos o más pólizas: cuál se ve en el formulario -->
+          <div class="chips pol-bar" id="polBar" role="radiogroup" aria-label="Pólizas" hidden></div>
           <span class="formbar-count" id="reviewCount"></span>
           <button type="button" class="btn small primary" id="btnReviewStep" title="Confirma el dato donde está el cursor y va al siguiente (Alt + Enter)" hidden>✓ Bien, siguiente <kbd>Alt</kbd><kbd>Enter</kbd></button>
           <button type="button" class="link-btn formbar-all" id="btnOpenAll">Abrir todo</button>
@@ -1923,7 +1934,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 (function (root) {
   "use strict";
 
-  var VERSION = "1.33.20";
+  var VERSION = "1.34.0";
   /* De aquí la herramienta instalada lee el número de la última versión (y
      nada más). La política de seguridad de index.html solo permite esta
      dirección, y el actualizador de Windows usa el mismo repositorio. */
@@ -3422,8 +3433,9 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     /* Medicare sin cambios de alguien que ya no es cliente de la agencia */
     if (d.line === "mc" && O.id === "sincambio" && d.esCliente === false) { id = "mc_inactive"; }
     if (id === "mc_mant" && d.cmd) { id = "mc_mant_cmd"; }
-    /* el seguro de vida tiene sus propios tasks */
-    if (d.line === "supp" && d.producto === "Life") {
+    /* el seguro de vida tiene sus propios tasks (con varias pólizas, solo si
+       todas son de vida) */
+    if (d.line === "supp" && (d.polizas || [d]).every(function (v) { return v.producto === "Life"; })) {
       if (O.id === "enviada") { id = "li_review"; }
       if (O.id === "cotizacion") { id = "li_pending"; }
     }
@@ -3495,6 +3507,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   function buildReport(d) {
     var O = outcomeOf(d);
     if (!O.report) { return ""; }
+    /* varias pólizas: la línea de cada una, como si fuera sola */
+    if (d.polizas) { return d.polizas.map(buildReport).filter(Boolean).join("\n"); }
     /* Medicare sin cambios: para el canal NO CHANGE */
     if (d.line === "mc" && O.id === "sincambio") {
       return (zohoName(d) || "Apellido, Nombre") + " se quedara en su mismo plan" + (val(d.plan) ? " " + val(d.plan) : "");
@@ -3986,12 +4000,18 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   }
 
   function bodySupp(d, add, raw) {
+    bodySuppPolicy(d, add, raw);
+    /* la cotización no lleva agente, igual que en bodySuppMulti */
+    if (outcomeOf(d).id !== "cotizacion") { agentRows(d, add); }
+  }
+  /* lo de una póliza: el plan cotizado, o la póliza y su pago */
+  function bodySuppPolicy(d, add, raw) {
     var O = outcomeOf(d);
     if (O.id === "cotizacion") {
-      var carrier = carrierShort("supp", d.compania), prima = U.parseMoney(d.prima);
-      if (carrier || val(d.plan)) {
+      var row = cotizadoRow(d);
+      if (row) {
         raw("Se explica y da detalles del plan cotizado:");
-        raw("Compañía_Plan: " + [carrier, val(d.plan)].filter(Boolean).join("_") + (prima ? " - " + prima : ""));
+        raw(row);
       }
       add("Fecha efectiva estimada", U.parseDate(d.efectiva) || d.efectiva);
       return;
@@ -4004,12 +4024,68 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       add("Beneficiario", d.beneficiario);
     }
     if (has(O, "pago")) { add("Pago", paymentLine(d)); if (d.pagoEstado === "PAYMENT") { add("AutoPay", d.autopay); } }
+  }
+  /* "Compañía_Plan: Cigna_Dental Plus - $30.00", o nada sin compañía ni plan */
+  function cotizadoRow(d) {
+    var carrier = carrierShort("supp", d.compania), prima = U.parseMoney(d.prima);
+    if (!carrier && !val(d.plan)) { return ""; }
+    return "Compañía_Plan: " + [carrier, val(d.plan)].filter(Boolean).join("_") + (prima ? " - " + prima : "");
+  }
+
+  /* ------------------------------------- varias pólizas de Suplementario --
+     d.polizas: cada póliza llena, como si fuera sola (lo del caso es de d).
+     La nota abre con la primera; cada una sigue con su encabezado y sus
+     datos, y el agente, los documentos y el botón rojo van una vez. */
+  function headerSuppMulti(d) {
+    var vs = d.polizas;
+    if (outcomeOf(d).id !== "cotizacion") { return header(vs[0]); }
+    /* cada producto con quienes cubre, si no es solo el titular; dos
+       dentales iguales se dicen una vez */
+    var frases = vs.map(function (v) {
+      var otros = conCobertura(v).some(function (p) { return !p.titular; });
+      return productOf(v).sms + (otros ? " para " + cubiertos(v) : "");
+    });
+    return talk(d) + ", desea cotizar " + lista(frases.filter(function (x, i) { return frases.indexOf(x) === i; })) + ".";
+  }
+  function bodySuppMulti(d, add, raw) {
+    var vs = d.polizas;
+    if (outcomeOf(d).id === "cotizacion") {
+      var rows = vs.map(cotizadoRow).filter(Boolean);
+      if (rows.length) {
+        raw(rows.length > 1 ? "Se explica y da detalles de los planes cotizados:" : "Se explica y da detalles del plan cotizado:");
+        rows.forEach(raw);
+      }
+      /* la misma fecha, una vez; distintas, cada una con su póliza */
+      var fechas = vs.map(function (v) { return U.parseDate(v.efectiva) || val(v.efectiva); });
+      var igual = fechas.every(function (f) { return f && f === fechas[0]; });
+      add("Fecha efectiva estimada", igual ? fechas[0] : vs.map(function (v, i) {
+        return fechas[i] ? fechas[i] + " (" + policyLabel(v, vs) + ")" : "";
+      }).filter(Boolean).join(", "));
+      return;
+    }
+    vs.forEach(function (v, i) {
+      if (i) { raw(header(v)); }
+      bodySuppPolicy(v, add, raw);
+    });
     agentRows(d, add);
   }
 
+  /* Varias pólizas de Suplementario: las filas de cada una, con su clave y
+     su nombre ("Aplicación (Hospital GR)"); view es la póliza. Una póliza
+     que no es la primera usa sus claves (appsummary:p2). */
+  function networkOf(d) {
+    if (d.polizas) {
+      return [].concat.apply([], d.polizas.map(function (v) {
+        var tag = " (" + policyLabel(v, d.polizas) + ")";
+        return networkOf(v).map(function (n) { return Object.assign({}, n, { label: n.label + tag, view: v }); });
+      }));
+    }
+    var out = networkRows(d), sfx = d.netSuffix || "";
+    return sfx ? out.map(function (n) { return Object.assign({}, n, { k: n.k + sfx }); }) : out;
+  }
   /* Una cancelación de Obamacare guarda My Plans & Programs como CANCELLED o
      como TERMINATED, según lo que se eligió (CANCELLED si no se eligió). */
-  function networkOf(d) {
+  function networkRows(d) {
     var O = outcomeOf(d), tipo = d.tipoCancel || "cancelled", out = [];
     /* si revisará los planes el consent no se envía: no hay nada que guardar */
     if (d.line === "oc" && O.id === "pendiente" && d.revisaPlanes) { return out; }
@@ -4403,6 +4479,18 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var fila = t ? t.nombre : U.collapse(val(d.nombres) + " " + val(d.apellidos));
     return !!caso && !cabe(caso, fila);
   }
+  /* La tabla de otra póliza que asegura primero a otra persona (1. Primary
+     MARIA, 2. Spouse JUAN, el caso es Juan): su titular es la primera fila
+     que le cabe al titular del caso, no la primera de la tabla. Copias. */
+  function titularRows(f, rows) {
+    var caso = U.collapse(val((f || {}).nombres) + " " + val((f || {}).apellidos)), hay = false;
+    return (rows || []).map(function (x) {
+      var c = Object.assign({}, x);
+      delete c.titular;
+      if (!hay && caso && cabe(caso, val(c.nombre))) { c.titular = true; hay = true; }
+      return c;
+    });
+  }
   /* Quién de la lista ya está, cuando cada fila es otra persona: cada una del
      hogar recibe una sola fila, primero la de su nombre completo, y una fila
      que no es la del titular nunca es él (el hijo que se llama como el padre).
@@ -4554,8 +4642,11 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
      pestaña se guarda lo de la que se deja y se pone lo de la que se abre (o
      lo de una nota nueva, fresh). Se mueven, no se copian. Devuelve lo que se
      puso, o null si la pestaña empieza vacía. */
-  function swapLine(st, stash, from, to, keys, fresh) {
-    var snap = stash[to] || null, out = { f: {}, auto: {}, rank: {}, base: {}, net: st.f.net || {} };
+  /* keepNet: las pólizas de Suplementario comparten las casillas del Network
+     de su pestaña (cada una con sus claves), así que no se mueven */
+  function swapLine(st, stash, from, to, keys, fresh, keepNet) {
+    var snap = stash[to] || null, out = { f: {}, auto: {}, rank: {}, base: {} };
+    if (!keepNet) { out.net = st.f.net || {}; }
     keys.forEach(function (k) {
       if (k in st.f) { out.f[k] = st.f[k]; }
       ["auto", "rank", "base"].forEach(function (m) { if (k in st[m]) { out[m][k] = st[m][k]; } });
@@ -4563,7 +4654,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       if (k in src) { st.f[k] = src[k]; } else { delete st.f[k]; }
       ["auto", "rank", "base"].forEach(function (m) { if (snap && k in snap[m]) { st[m][k] = snap[m][k]; } else { delete st[m][k]; } });
     });
-    st.f.net = snap ? snap.net : {};
+    if (!keepNet) { st.f.net = snap ? snap.net : {}; }
     delete stash[to];
     stash[from] = out;
     return snap;
@@ -4580,7 +4671,149 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     });
     snap.base = {};
     if (Array.isArray(snap.f.planes)) { snap.f.planes = snap.f.planes.filter(function (p) { return !p.auto; }); }
-    (netKeys || []).forEach(function (k) { if (k) { snap.net[k] = false; } });
+    (netKeys || []).forEach(function (k) { if (k && snap.net) { snap.net[k] = false; } });
+  }
+
+  /* --------------------------------------- varias pólizas en Suplementario --
+     Un cliente puede tener varias pólizas suplementarias en la misma nota (un
+     dental y una visión, un hospital y un accidente). La primera (plain) es
+     la de siempre: sus datos, la casilla de cobertura de cada persona y las
+     casillas del Network con sus claves de siempre; con una sola póliza nada
+     cambia. Las otras guardan sus datos aparte (como una pestaña que no se
+     ve), marcan a quién cubren en la persona misma (p.cob[pid], que sigue
+     aunque se le corrija el nombre y se va con ella) y sus documentos usan la
+     clave de su clase seguida de ":p" y su número. */
+  function netSuffix(pid, plain) { return pid === plain ? "" : ":p" + pid; }
+  /* ¿La póliza cubre a la persona? La primera, con la casilla de siempre; las
+     otras, con lo que marcó su aplicación o el agente, y sin eso, solo al
+     titular. */
+  function cobOf(p, pid, plain) {
+    if (pid === plain) { return !!p.cobertura; }
+    var c = p.cob && p.cob[pid];
+    return c ? !!c.on : !!p.titular;
+  }
+  /* una póliza con algo escrito: compañía, plan, prima o número */
+  function policyFilled(v) { return ["compania", "plan", "prima", "poliza"].some(function (k) { return !!val((v || {})[k]); }); }
+  /* Cómo se nombra una póliza en la barra, el Network y los avisos: el
+     producto y la compañía ("Hospital GR"); dos iguales se separan por el
+     final de su número, o por su orden. Una vacía es "Póliza 2". */
+  function policyLabel(v, views) {
+    views = views || [v];
+    if (!policyFilled(v)) { return "Póliza " + (views.indexOf(v) + 1); }
+    function base(x) { var c = carrierShort("supp", x.compania); return (productOf(x).es || "Plan") + (c ? " " + c : ""); }
+    var mine = base(v), same = views.filter(function (x) { return policyFilled(x) && base(x) === mine; });
+    if (same.length < 2) { return mine; }
+    var num = String(v.poliza || "").replace(/\s/g, "");
+    return mine + (num ? " " + num.slice(-4) : " (" + (same.indexOf(v) + 1) + ")");
+  }
+  /* Lo de una póliza sobre lo del caso: sus datos (keys), o los de una nota
+     nueva (fresh) si nunca se abrió, sin lo de las otras. o: { pid, plain,
+     suffix }. Las personas de una póliza que no es la primera llevan su
+     cobertura. */
+  function policyView(d, snap, keys, fresh, o) {
+    var v = Object.assign({}, d), src = snap ? snap.f : fresh;
+    keys.forEach(function (k) { if (k in src) { v[k] = src[k]; } else { delete v[k]; } });
+    delete v.polizas;
+    v.pid = o.pid; v.netSuffix = o.suffix || "";
+    if (o.pid !== o.plain) {
+      v.personas = (d.personas || []).map(function (p) { return Object.assign({}, p, { cobertura: cobOf(p, o.pid, o.plain) }); });
+    }
+    return v;
+  }
+  /* La aplicación de una póliza que no es la primera marca a quién asegura:
+     cada persona de su tabla (también quien ya estaba en el hogar por otra
+     póliza) sí, las demás no, salvo lo que marcó el agente en esa póliza.
+     Quien entró al hogar por esta aplicación no tiene cobertura en la
+     primera (cobOff: la de la primera se la devuelve, coverPlain). Sin tabla
+     (Golden Rule) no marca nada: cubre al titular. */
+  function coverPolicy(f, rows, pid, before) {
+    if (!(rows || []).length) { return; }
+    var quien = porFila(f, rows);
+    (f.personas || []).forEach(function (p) {
+      if (before && before.indexOf(p) < 0) { p.cobertura = false; p.orig = p.orig || {}; p.orig.cobertura = false; p.cobOff = true; }
+      p.cob = p.cob || {};
+      if (p.cob[pid] && p.cob[pid].src === "hand") { return; }
+      p.cob[pid] = { on: quien.indexOf(p) >= 0, src: "doc" };
+    });
+  }
+  /* La aplicación de la primera póliza leída después de la de otra («Ver
+     texto»): quien entró por la otra y está en su tabla vuelve a tener
+     cobertura en la primera. Lo que el agente cambió a mano se queda. Quien
+     no tiene cobOff no se toca. */
+  function coverPlain(f, rows) {
+    if (!(rows || []).length) { return; }
+    var quien = porFila(f, rows);
+    (f.personas || []).forEach(function (p) {
+      if (!p.cobOff || quien.indexOf(p) < 0) { return; }
+      if (!(p.hand && p.hand.cobertura)) { p.cobertura = true; }
+      p.orig = p.orig || {};
+      p.orig.cobertura = true;
+      delete p.cobOff;
+    });
+  }
+  /* al quitar documentos, lo que marcaron en cada póliza se suelta */
+  function dropDocCob(personas) {
+    (personas || []).forEach(function (p) {
+      if (!p.cob) { return; }
+      Object.keys(p.cob).forEach(function (k) { if (!p.cob[k] || p.cob[k].src !== "hand") { delete p.cob[k]; } });
+    });
+  }
+  /* "Dental + Vision" es el dental y es la visión */
+  var PROD_PARTS = { "Dental + Vision": ["Dental", "Vision"] };
+  function prodCompat(a, b) {
+    if (!a || !b) { return false; }
+    return a === b || (PROD_PARTS[a] || []).indexOf(b) >= 0 || (PROD_PARTS[b] || []).indexOf(a) >= 0;
+  }
+  /* A qué póliza va un documento de Suplementario. pols: [{ pid, f, prod,
+     blank }] (prod: el producto si lo trajo un documento o lo eligió el
+     agente; blank: sin compañía, plan, prima ni número). o: { cur } la que se
+     ve. Devuelve { pid, by }: pid es una póliza, "new" (la aplicación de un
+     producto que no tiene ninguna empieza otra) o "" (un recibo o una tarjeta
+     que puede ser de varias: no se sabe).
+     - Con su número: esa póliza, si no es de otro producto ni otra compañía
+       (Golden Rule puede usar el mismo número de cliente en dos).
+     - Una aplicación del producto de una póliza va a esa (si es de otro
+       número u otra compañía, docConflicts la aparta, como hoy). Si no, llena
+       la vacía, o una escrita a mano sin producto elegido; si no, empieza
+       otra.
+     - Un recibo o una tarjeta nunca empieza una: la de su compañía y
+       producto; entre varias, la de la prima que pagó. Con una sola póliza,
+       esa. */
+  function pickPolicy(pols, res, o) {
+    o = o || {};
+    pols = pols || [];
+    var d = (res && res.fields) || {}, app = !!res && res.type === "supp_app";
+    var prod = val(d.producto), carrier = val(d.compania), num = idKey(d.poliza);
+    function sameCo(p) { return !!carrier && !!val(p.f.compania) && sameCarrier("supp", p.f.compania, carrier); }
+    function okProd(p) { return !p.prod || !prod || prodCompat(p.prod, prod); }
+    function first(list, by) {
+      var p = list.filter(function (x) { return x.pid === o.cur; })[0] || list[0];
+      return p ? { pid: p.pid, by: by } : null;
+    }
+    /* entre varias, la de la prima que pagó; si no, no se sabe */
+    function byPrima(list) {
+      var paid = U.moneyNumber(d.pagoMonto);
+      var es = paid ? list.filter(function (p) { return U.moneyNumber(p.f.prima) === paid; }) : [];
+      return es.length === 1 ? { pid: es[0].pid, by: "prima" } : { pid: "", by: "" };
+    }
+    var byNum = num ? pols.filter(function (p) { return idKey(p.f.poliza) === num && okProd(p) && (!carrier || !val(p.f.compania) || sameCo(p)); }) : [];
+    /* un recibo con un número de dos pólizas (el CustID de Golden Rule) */
+    if (byNum.length > 1 && !app) { return byPrima(byNum); }
+    if (byNum.length) { return first(byNum, "poliza"); }
+    if (app) {
+      /* la vacía la llena la primera aplicación, aunque el agente le haya
+         elegido otro producto */
+      return first(pols.filter(function (p) { return sameCo(p) && prodCompat(p.prod, prod); }), "producto") ||
+        first(pols.filter(function (p) { return prodCompat(p.prod, prod); }), "producto") ||
+        first(pols.filter(function (p) { return p.blank && (!p.prod || prodCompat(p.prod, prod)); }), "empty") ||
+        first(pols.filter(function (p) { return p.blank; }), "empty") ||
+        first(pols.filter(function (p) { return !p.blank && !p.prod; }), "same") ||
+        (prod ? { pid: "new", by: "new" } : first(pols, "same")) || { pid: "", by: "" };
+    }
+    var cands = pols.filter(function (p) { return (!carrier || sameCo(p)) && okProd(p); });
+    if (cands.length === 1) { return { pid: cands[0].pid, by: prod && prodCompat(cands[0].prod, prod) ? "producto" : "carrier" }; }
+    if (cands.length > 1) { return byPrima(cands); }
+    return pols.length === 1 ? { pid: pols[0].pid, by: "only" } : { pid: "", by: "" };
   }
   /* Con qué se compara un documento de otra línea: el cliente del caso y la
      compañía y los números de esa pestaña (vacíos si no se abrió). */
@@ -4595,7 +4828,8 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   function rereadEntry(src) {
     var e = { name: src ? src.name : "Texto pegado", status: "reading", applied: 0 };
     /* sigue en la pestaña en que se usó (o se soltó) */
-    ["file", "ocr", "ocrPages", "ocrTotal", "carrier", "lineFor", "dropLine"].forEach(function (k) { if (src && src[k] != null) { e[k] = src[k]; } });
+    /* y en su póliza de Suplementario */
+    ["file", "ocr", "ocrPages", "ocrTotal", "carrier", "lineFor", "dropLine", "pid", "pidBy"].forEach(function (k) { if (src && src[k] != null) { e[k] = src[k]; } });
     /* el de otro cliente sigue apartado mientras el caso no tenga con qué
        compararlo; «Usar igual» se vuelve a pedir */
     var otro = src && !src.force ? (src.held || []).filter(isOtherClient) : [];
@@ -4627,12 +4861,14 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     opts = opts || {};
     var O = outcomeOf(d);
     var ini = upper(d.ini) || "XX";
-    var out = [ini + "_" + (U.parseDate(d.fecha) || "MM/DD/YYYY") + ": " + header(d)];
+    var multi = d.line === "supp" && !!d.polizas;
+    var out = [ini + "_" + (U.parseDate(d.fecha) || "MM/DD/YYYY") + ": " + (multi ? headerSuppMulti(d) : header(d))];
 
     function add(label, value) { if (val(value)) { out.push(label + ": " + val(value)); } }
     function raw(text) { if (val(text)) { out.push(text); } }
 
     if (d.line === "mc") { bodyMC(d, add, raw); }
+    else if (multi) { bodySuppMulti(d, add, raw); }
     else if (d.line === "supp") { bodySupp(d, add, raw); }
     else { bodyOC(d, add, raw); }
 
@@ -4801,6 +5037,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
   /* SMS de una aplicación de Suplementario enviada, con el formato oficial
      de la agencia en español (de usted) o en inglés. */
   function smsSupp(d) {
+    if (d.polizas) { return smsSuppMulti(d); }
     var en = d.idioma === "en", g = smsGreeting(d), P = productOf(d);
     var carrier = carrierName("supp", d.compania), plan = val(d.plan), id = val(d.poliza);
     var ef = U.parseDate(d.efectiva), pay = U.parseMoney(d.prima);
@@ -4820,6 +5057,42 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       if (id) { lines.push("Policy #: " + id); }
       lines.push("Detalles en su email. Si tiene dudas, llámeme de inmediato. Saludos");
     }
+    smsSignature(d, lines);
+    return lines.join("\n");
+  }
+
+  /* "Leo, Noa and Ivan" */
+  function listaEn(xs) {
+    if (xs.length < 2) { return xs[0] || ""; }
+    return xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
+  }
+  /* El nombre de una póliza en el SMS y el email: "Hospital", "Visión"; en
+     inglés "Vision"; "Otro" es "Plan". */
+  function policyName(v, en) {
+    var P = productOf(v);
+    return en ? (P.v === "Otro" ? "Plan" : P.v) : (P.es || "Plan");
+  }
+  /* El SMS de varias pólizas: "las solicitudes de su seguro de hospital y su
+     seguro Short Term con Golden Rule" (de compañías distintas, cada seguro
+     con la suya) y un bloque por póliza. */
+  function smsSuppMulti(d) {
+    var en = d.idioma === "en", g = smsGreeting(d), vs = d.polizas;
+    var cs = vs.map(function (v) { return carrierName("supp", v.compania); });
+    var una = cs.every(function (c) { return c === cs[0]; }), con = en ? " with " : " con ";
+    var seguros = vs.map(function (v, i) {
+      var P = productOf(v), s = en ? "your " + P.smsEn : "su " + P.sms;
+      return !una && cs[i] ? s + con + cs[i] : s;
+    });
+    var todos = (en ? listaEn(seguros) : lista(seguros)) + (una && cs[0] ? con + cs[0] : "");
+    var lines = [g.hello, g.we + (en ? "We have completed the applications for " : "Hemos completado las solicitudes de ") + todos];
+    vs.forEach(function (v) {
+      var plan = val(v.plan), ef = U.parseDate(v.efectiva), pay = U.parseMoney(v.prima), id = val(v.poliza);
+      lines.push(policyName(v, en) + (plan ? ": " + plan : ""));
+      if (ef) { lines.push((en ? "Start: " : "Inicio: ") + ef); }
+      if (pay) { lines.push("Premium: " + pay + (en ? "/month" : "/mes")); }
+      if (id) { lines.push("Policy #: " + id); }
+    });
+    lines.push(en ? "Details in your email. If you have any questions, call me right away. Regards" : "Detalles en su email. Si tiene dudas, llámeme de inmediato. Saludos");
     smsSignature(d, lines);
     return lines.join("\n");
   }
@@ -4867,6 +5140,14 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
         if (d.line === "mc") { parts.push("Cuando reciba su tarjeta nueva, úsela desde esa fecha."); }
         break;
       case "cotizacion":
+        if (d.polizas) {
+          /* varias pólizas: cada plan con su prima */
+          parts.push("Gracias por su tiempo. Le cotizamos " + lista(d.polizas.map(function (v) {
+            var c = carrierShort(v.line, v.compania), p = planText(v), m = U.parseMoney(v.prima);
+            return (c || p ? "el plan " + [c, p].filter(Boolean).join(" ") : "su " + productOf(v).sms) + (m ? " por " + m + " al mes" : "");
+          })) + ". Avísenos si desea continuar con las aplicaciones.");
+          break;
+        }
         parts.push("Gracias por su tiempo. Le cotizamos " + (carrier || plan ? "el plan " + [carrier, plan].filter(Boolean).join(" ") : what) + (pay ? " por " + pay + " al mes" : "") + ". Avísenos si desea continuar con la aplicación.");
         break;
       case "cancelada":
@@ -5025,7 +5306,20 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var en = d.idioma === "en", lines = [];
     var carrier = carrierName("supp", d.compania), id = val(d.poliza);
     var ef = U.parseDate(d.efectiva), pay = U.parseMoney(d.prima);
-    if (en) {
+    if (d.polizas) {
+      /* varias pólizas: un bloque por póliza, con su producto y su compañía */
+      lines.push(emailHello(d, en), "", en ? "We attached the applications for:" : "Se adjuntan las Aplicaciones a los Planes:");
+      d.polizas.forEach(function (v) {
+        var c = carrierName("supp", v.compania), n = val(v.poliza), f = U.parseDate(v.efectiva), m = U.parseMoney(v.prima);
+        lines.push(policyName(v, en) + (c ? (en ? " - Company " : " - Compañía ") + c : ""));
+        if (n) { lines.push("ID # " + n); }
+        if (f) { lines.push((en ? "Effective date: " : "Cobertura a partir del ") + f); }
+        if (m) { lines.push((en ? "Monthly Premium: " : "Prima Mensual: ") + m); }
+        lines.push("");
+      });
+      if (en) { lines.push("Please feel free to contact us, if you have any questions or concerns.", "", "Best regards,"); }
+      else { lines.push("Le llegarán por correo postal las pólizas, beneficios.", "Cualquier duda u observación se puede comunicar con nosotros.", "", "Saludos,"); }
+    } else if (en) {
       lines.push(emailHello(d, true), "", "We attached the application for:");
       if (carrier) { lines.push("Company " + carrier); }
       if (id) { lines.push("ID # " + id); }
@@ -5054,7 +5348,32 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var carrier = carrierName("supp", d.compania), plan = val(d.plan), pay = U.parseMoney(d.prima);
     var what = (en ? q[1] : q[0]) + (plan ? " " + plan : "");
     var lines = [emailHello(d, en), ""];
-    if (en) {
+    if (d.polizas) {
+      /* varias pólizas: cada plan cotizado con su prima, y los brochures de todos */
+      d.polizas.forEach(function (v, i) {
+        var Pv = productOf(v), qv = QUOTE_PLAN[Pv.v] || [Pv.sms, Pv.smsEn];
+        var c = carrierName("supp", v.compania), p = val(v.plan), m = U.parseMoney(v.prima);
+        var w = (en ? qv[1] : qv[0]) + (p ? " " + p : "");
+        if (i) { lines.push(""); }
+        if (en) {
+          lines.push("Here is your quote for the " + w + (c ? " from " + c : ""));
+          if (m) { lines.push("Estimated Monthly Premium: " + m); }
+        } else {
+          lines.push("Se envía cotización del " + w + (c ? " de la compañía " + c : ""));
+          if (m) { lines.push("Prima Mensual Estimada: " + m); }
+        }
+      });
+      lines.push("");
+      if (en) {
+        lines.push("Attached are brochures with the plans' details and benefits (see attachment)", "",
+          "The best savings are our best options!", "",
+          "If you have any questions or comments, contact us right away to start your application.", "", "Best regards,");
+      } else {
+        lines.push("Envío Brochures con los detalles y beneficios de los planes (Ver adjunto)", "",
+          "¡Los mejores ahorros son nuestras mejores opciones!", "",
+          "Cualquier duda u observación se puede comunicar con nosotros de inmediato y hacer su aplicación.", "", "Saludos,");
+      }
+    } else if (en) {
       lines.push("Here is your quote for the " + what + (carrier ? " from " + carrier : ""));
       if (pay) { lines.push("Estimated Monthly Premium: " + pay); }
       lines.push("Attached is a brochure with the plan's details and benefits (see attachment)", "",
@@ -5084,7 +5403,31 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 
   /* ----------------------------------------------------- nombres archivo -- */
 
+  /* Con varias pólizas cada fila se nombra con lo de su póliza (n.view), y
+     dos que quedan iguales (dos dentales de Cigna) llevan " (2)". */
   function buildFileNames(d) {
+    var partes = [], seen = {};
+    function partsOf(v) {
+      for (var i = 0; i < partes.length; i++) { if (partes[i].v === v) { return partes[i].p; } }
+      var p = fileParts(v);
+      partes.push({ v: v, p: p });
+      return p;
+    }
+    return networkOf(d).map(function (n) {
+      var p = partsOf(n.view || d);
+      var made = n.date === "app" || n.date === "elig";
+      var when = made && p.oep ? p.planYear : U.yearMonth(p.dates[n.date] || p.base);
+      var name = p.who + (n.k === "plans" ? p.groupNames : "") + " - " + n.file.replace("{carrier}", p.carrier).replace("{product}", p.product) + " " + when + (n.suffix || "");
+      name = U.stripAccents(name).replace(/[\\/:*?"<>|]/g, "");
+      if (d.polizas) {
+        seen[name] = (seen[name] || 0) + 1;
+        if (seen[name] > 1) { name += " (" + seen[name] + ")"; }
+      }
+      return { k: n.k, label: n.label, name: name };
+    });
+  }
+  /* lo que lleva el nombre de los archivos de un caso (o de una póliza) */
+  function fileParts(d) {
     var carrier = carrierShort(d.line, d.compania) || "Compania";
     var product = productOf(d).file;
     var who = U.stripAccents(docName(d)) || "Apellido, Nombre";
@@ -5109,12 +5452,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     /* En el Open Enrollment (una nota del 1 de noviembre al 15 de enero), el
        App Summary y la carta de elegibilidad llevan solo el año del plan */
     var oep = !!oepStart(base);
-    return networkOf(d).map(function (n) {
-      var made = n.date === "app" || n.date === "elig";
-      var when = made && oep ? planYear : U.yearMonth(dates[n.date] || base);
-      var name = who + (n.k === "plans" ? groupNames : "") + " - " + n.file.replace("{carrier}", carrier).replace("{product}", product) + " " + when + (n.suffix || "");
-      return { k: n.k, label: n.label, name: U.stripAccents(name).replace(/[\\/:*?"<>|]/g, "") };
-    });
+    return { carrier: carrier, product: product, who: who, groupNames: groupNames, base: base, dates: dates, planYear: planYear, oep: oep };
   }
   /* "_Lucia_Tomas": los nombres de pila de los hijos solos o, en la app
      enviada con varios grupos, de los miembros de los grupos, en el
@@ -5159,12 +5497,13 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
      Open Enrollment, el App Summary y la carta de elegibilidad, cada uno con
      su propia fecha (la que dice ese documento o, si no la dice, la de la
      nota), aunque haya dos en la nota; dos con el mismo nombre llevan
-     " (2)", " (3)"… */
+     " (2)", " (3)"… La fecha propia es la de la clase, también con la clave
+     de una póliza (appsummary:p2). */
   var OWN_DATE = { appsummary: "fechaApp", eligibility: "fechaElig" };
   function saveNames(d, k, files) {
     var seen = {};
     return (files || []).map(function (f) {
-      var field = OWN_DATE[k], dd = d;
+      var field = OWN_DATE[kindOf(k)], dd = d;
       if (field) {
         dd = Object.assign({}, d);
         dd[field] = (f && f.res && f.res.fields && f.res.fields[field]) || "";
@@ -5298,6 +5637,25 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     return personas(d).filter(function (p) { return p.cobertura && (p.estatus === "permiso" || p.estatus === "otro"); });
   }
 
+  /* Lo que le falta al reporte (de una póliza, con varias). */
+  function reportChecks(d) {
+    var w = [], lineas = reportLines(d);
+    if (d.codigoTipo === "Q" && !val(d.codigoQ) && lineas.some(function (r) { return !r.propio && r.code === "QXXXX"; })) {
+      w.push("Reporte: falta el código Q del cliente.");
+    }
+    /* un solo grupo sin código todavía: el de cualquiera de ellos */
+    lineas.forEach(function (r) {
+      if (r.propio && r.code === "QXXXX") { w.push("Reporte: falta el código Q de " + listaO(r.nombresOpciones.length ? r.nombresOpciones : [r.first]) + "."); }
+    });
+    var porOrden = lineas.filter(function (r) { return r.porOrden; });
+    if (porOrden.some(function (r) { return porOrden.some(function (o) { return o.first === r.first && val(o.compania) !== val(r.compania); }); })) {
+      w.push("Reporte: My Plans & Programs escribe igual a dos personas (" + porOrden[0].first + "): revisa la compañía de cada línea.");
+    }
+    if (!val(d.compania)) { w.push("Reporte: falta la compañía."); }
+    if (!val(d.anio)) { w.push("Reporte: falta el año del plan."); }
+    return w;
+  }
+
   /* Cosas que conviene revisar antes de copiar. No bloquean nada. */
   function warnings(d, noteText) {
     var O = outcomeOf(d), w = [];
@@ -5325,20 +5683,19 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var noChange = d.line === "mc" && O.id === "sincambio";
     if (noChange && !val(d.plan)) { w.push("Reporte: falta el nombre del plan."); }
     if (O.report && !noChange) {
-      var lineas = reportLines(d);
-      if (d.codigoTipo === "Q" && !val(d.codigoQ) && lineas.some(function (r) { return !r.propio && r.code === "QXXXX"; })) {
-        w.push("Reporte: falta el código Q del cliente.");
+      if (!d.polizas) { w.push.apply(w, reportChecks(d)); }
+      else {
+        /* varias pólizas: lo que les falta a todas se dice una vez; lo que le
+           falta a una lleva su nombre ("Reporte: falta la compañía (Póliza 2).") */
+        var porPoliza = d.polizas.map(reportChecks);
+        porPoliza.forEach(function (list, i) {
+          list.forEach(function (x) {
+            var todas = porPoliza.every(function (l) { return l.indexOf(x) >= 0; });
+            var txt = todas ? x : x.replace(/\.$/, "") + " (" + policyLabel(d.polizas[i], d.polizas) + ").";
+            if (w.indexOf(txt) < 0) { w.push(txt); }
+          });
+        });
       }
-      /* un solo grupo sin código todavía: el de cualquiera de ellos */
-      lineas.forEach(function (r) {
-        if (r.propio && r.code === "QXXXX") { w.push("Reporte: falta el código Q de " + listaO(r.nombresOpciones.length ? r.nombresOpciones : [r.first]) + "."); }
-      });
-      var porOrden = lineas.filter(function (r) { return r.porOrden; });
-      if (porOrden.some(function (r) { return porOrden.some(function (o) { return o.first === r.first && val(o.compania) !== val(r.compania); }); })) {
-        w.push("Reporte: My Plans & Programs escribe igual a dos personas (" + porOrden[0].first + "): revisa la compañía de cada línea.");
-      }
-      if (!val(d.compania)) { w.push("Reporte: falta la compañía."); }
-      if (!val(d.anio)) { w.push("Reporte: falta el año del plan."); }
     }
     /* Pendiente sin el titular: los archivos van a nombre de quien tiene el código Q */
     var pend = pendienteElige(d);
@@ -5352,6 +5709,11 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var T = taskById(d.taskId) || taskById(autoTaskId(d));
     if (T && T.pay && has(O, "pago") && !d.pagoEstado) {
       w.push("Task: falta la referencia de pago (PAYMENT, NO PAYMENT, PAYMENT NOT VERIFIED o NO PREMIUM).");
+    }
+    /* el task de vida solo sale si todas las pólizas son de vida */
+    var vida = function (v) { return v.producto === "Life"; };
+    if (d.polizas && d.polizas.some(vida) && !d.polizas.every(vida)) {
+      w.push("Task: la póliza de Vida lleva su propio task: créalo en la pestaña Tasks.");
     }
     if (d.line === "oc" && O.id === "enviada") {
       docsOf(d).forEach(function (x) {
@@ -5695,14 +6057,16 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     reportLines: reportLines, casillasQ: casillasQ,
     docConflicts: docConflicts, isOtherClient: isOtherClient, keepOtherClient: keepOtherClient, keepCaseFields: keepCaseFields, rereadEntry: rereadEntry,
     fileLine: fileLine, homeLine: homeLine, CASE_KEYS: CASE_KEYS, swapLine: swapLine, dropDocValues: dropDocValues, lineIdentity: lineIdentity,
-    tablaAjena: tablaAjena,
+    netSuffix: netSuffix, cobOf: cobOf, policyFilled: policyFilled, policyLabel: policyLabel, policyView: policyView, coverPolicy: coverPolicy,
+    dropDocCob: dropDocCob, pickPolicy: pickPolicy, coverPlain: coverPlain,
+    tablaAjena: tablaAjena, titularRows: titularRows,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,
     buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, saveNames: saveNames, monthDocName: monthDocName, planUndo: planUndo, warnings: warnings, cambios: cambios,
     autoTaskId: autoTaskId, taskById: taskById, outcomeOf: outcomeOf, lineOf: lineOf, gestionOf: gestionOf,
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
-    personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, docKey: docKey,
+    personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, networkDocs: networkDocs, docKey: docKey,
     mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, titularEnLista: titularEnLista, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
@@ -10533,6 +10897,10 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
   }
 
   function freshEdited() { return { note: false, task: false, report: false, sms: false, email1: false, email2: false, emailSubject: false, emailKeep: false, emailCs: false }; }
+  /* las pólizas de Suplementario: la que se ve (cur), el número de la
+     siguiente, su orden (la primera es la de siempre) y lo de las que no se
+     ven (N.swapLine, sin casillas del Network) */
+  function freshPol() { return { cur: 1, next: 2, orden: [1], otras: {} }; }
 
   function freshFields() {
     var season = seasonDefaults();
@@ -10570,6 +10938,8 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     edited: freshEdited(),
     /* lo de cada pestaña de producto que no está abierta (N.swapLine) */
     stash: {},
+    /* varias pólizas en Suplementario */
+    pol: freshPol(),
     /* la hora ya se puso: "doc" con el primer documento, "user" a mano */
     horaFrom: "",
     /* campos de MUST_CHOOSE que el agente ya eligió o confirmó; también el
@@ -10600,8 +10970,8 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     { id: "cliente", title: function () { return { oc: "Hogar", supp: "Members" }[S.line] || "Cliente"; } },
     { id: "cancelacion", title: "Cancelación" },
     { id: "gestion", title: "Gestión" },
-    { id: "plan", title: function () { return isOC("pendiente") ? "Planes cotizados" : "Plan"; } },
-    { id: "pago", title: "Pago" },
+    { id: "plan", title: function () { return (isOC("pendiente") ? "Planes cotizados" : "Plan") + polTitle(); } },
+    { id: "pago", title: function () { return "Pago" + polTitle(); } },
     { id: "docs", title: "Documentos que pide el Mercado", short: "Docs pedidos" },
     { id: "seguimiento", title: "Pendiente y próximo paso", short: "Seguimiento" },
     { id: "agente", title: function () { return S.line === "oc" ? "Agente y colaborador" : "Agente"; }, short: "Agente" },
@@ -11068,8 +11438,10 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       }
       /* el MKPL la envió a Medicaid o CHIP: el botón apagado dice a cuál */
       var ref = !cancel && !supp && !p.cobertura && U.collapse(p.referido);
-      var cv = actBtn("cobertura", i, cancel ? "Se cancela" : (ref || "Cobertura"), "tog" + (p.cobertura ? " on" : "") + (ref ? " ref" : ""));
-      cv.setAttribute("aria-pressed", p.cobertura ? "true" : "false");
+      /* en Suplementario, la cobertura de la póliza que se ve */
+      var cubre = supp ? cubreAqui(p) : !!p.cobertura;
+      var cv = actBtn("cobertura", i, cancel ? "Se cancela" : (ref || "Cobertura"), "tog" + (cubre ? " on" : "") + (ref ? " ref" : ""));
+      cv.setAttribute("aria-pressed", cubre ? "true" : "false");
       cv.title = ref ? "El MKPL envió a " + personLabel(p) + " a " + ref + ": no pide cobertura del Mercado (clic para pedirla)"
         : cancel ? "Está en la póliza que se cancela" : (supp ? "Tiene cobertura" : "Pide cobertura");
       tg.appendChild(cv);
@@ -11139,7 +11511,11 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     var conLinea = N.casillasQ(d);
     each(document.querySelectorAll("[data-q-for]"), function (n) { n.hidden = conLinea.indexOf(+n.dataset.qFor) < 0; });
     var firsts = function (list) { return list.map(function (p) { return p.first; }).join(", "); };
-    var tax = ps.filter(function (p) { return p.taxes; }), cov = ps.filter(function (p) { return p.cobertura; });
+    var tax = ps.filter(function (p) { return p.taxes; }), cov = ps.filter(function (p) {
+      /* en Suplementario, quienes cubre la póliza que se ve */
+      var src = S.line === "supp" && S.f.personas[p.idx];
+      return src ? cubreAqui(src) : p.cobertura;
+    });
     var inc = tax.reduce(function (s, p) { return s + (p.ingreso || 0); }, 0);
     sum.textContent = isOC("cancelada")
       ? "Se cancelan " + cov.length + (cov.length ? " (" + firsts(cov) + ")" : "")
@@ -11330,14 +11706,22 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     switch (act) {
       case "toggle": ps[i].open = !ps[i].open; renderPersonas(); return;
       /* `hand`: lo que el agente cambió a mano no lo vuelve a cambiar un documento */
-      case "taxes": case "cobertura": ps[i][act] = !ps[i][act]; (ps[i].hand = ps[i].hand || {})[act] = true; delete ps[i].auto; renderPersonas(); break;
+      case "taxes": case "cobertura":
+        /* en otra póliza de Suplementario, la cobertura es de esa póliza */
+        if (act === "cobertura" && otraPolizaVisible()) {
+          (ps[i].cob = ps[i].cob || {})[S.pol.cur] = { on: !cubreAqui(ps[i]), src: "hand" };
+        } else { ps[i][act] = !ps[i][act]; (ps[i].hand = ps[i].hand || {})[act] = true; }
+        delete ps[i].auto; renderPersonas(); break;
       case "remove-person":
         /* quitar a alguien que trajo un documento es un cambio */
         if (ps[i].orig && ps[i].orig.nombre) { S.f.quitados.push(ps[i].orig.nombre); }
         ps.splice(i, 1); renderPersonas(); renderDocs(); break;
       case "add-person":
         ps.forEach(function (p) { p.open = false; });
-        ps.push({ nombre: "", parentesco: "", taxes: true, cobertura: true, ingreso: "", open: true });
+        var nueva = { nombre: "", parentesco: "", taxes: true, cobertura: true, ingreso: "", open: true };
+        /* agregada en otra póliza: la cubre esa, no la primera */
+        if (otraPolizaVisible()) { nueva.cobertura = false; nueva.cob = {}; nueva.cob[S.pol.cur] = { on: true, src: "hand" }; }
+        ps.push(nueva);
         renderPersonas();
         var inp = document.querySelector('#list_personas [data-i="' + (ps.length - 1) + '"] input[data-prop="nombre"]');
         if (inp) { inp.focus(); }
@@ -12303,7 +12687,12 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       }
     });
     var adic = $("f_adicionales");
-    if (adic) { adic.placeholder = N.memberDelta(Object.assign({}, S.f, { line: S.line, adicionales: "" })) || "+0"; }
+    /* con la gente que cubre la póliza que se ve, como su línea del reporte */
+    if (adic) {
+      var vista = Object.assign({}, S.f, { line: S.line, adicionales: "" });
+      if (otraPolizaVisible()) { vista.personas = S.f.personas.map(function (p) { return Object.assign({}, p, { cobertura: cubreAqui(p) }); }); }
+      adic.placeholder = N.memberDelta(vista) || "+0";
+    }
     updateGroupTitles();
     each(form.querySelectorAll(".group"), function (g) {
       var id = g.dataset.group;
@@ -12525,7 +12914,9 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     return ["nombres", "apellidos", "plan", "compania", "mbi", "appId", "notas", "pendiente", "codigoQ"]
       .some(function (k) { return U.collapse(S.f[k]); }) ||
       /* lo de otra pestaña de producto también es de la nota */
-      Object.keys(S.stash).some(function (l) { return ["plan", "compania", "prima"].some(function (k) { return U.collapse(S.stash[l].f[k]); }); });
+      Object.keys(S.stash).some(function (l) { return ["plan", "compania", "prima"].some(function (k) { return U.collapse(S.stash[l].f[k]); }); }) ||
+      /* y lo de las otras pólizas de Suplementario */
+      Object.keys(S.pol.otras).some(function (pid) { return ["plan", "compania", "prima"].some(function (k) { return U.collapse(S.pol.otras[pid].f[k]); }); });
   }
 
   function isMoney(k) { return FIELD[k] && FIELD[k].type === "money"; }
@@ -12608,6 +12999,15 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     if (prev) {
       var m = settings.team.filter(function (t) { return (prev.npn && t.npn === prev.npn) || (prev.name && sameName(t.name, prev.name)); })[0];
       d.npnAnterior = npnLabel(prev.npn || (m && m.npn), m ? agentIniOf(m) : U.initials(prev.name));
+    }
+    /* Suplementario con varias pólizas: cada una con lo suyo sobre lo del
+       caso. Con dos o más escritas, la nota lleva todas (d.polizas); con
+       una, esa; si no, la que se ve. Con una sola póliza nada cambia. */
+    if (S.line === "supp" && S.pol.orden.length > 1) {
+      var views = polViews(d), active = views[S.pol.orden.indexOf(S.pol.cur)];
+      var vs = views.filter(N.policyFilled);
+      /* una póliza nunca lleva polizas: la nota es una copia de la que se ve */
+      d = vs.length > 1 ? Object.assign({}, active, { polizas: vs }) : vs.length === 1 ? vs[0] : active;
     }
     return d;
   }
@@ -12773,6 +13173,8 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     renderTaskOptions(d);
     updatePeopleSummary();
     $("outcomeDesc").textContent = O().desc + ".";
+    renderPolicies();
+    updateFilePols();
     renderSign(d);
     renderSheet(d);
     renderOutTabs();
@@ -13722,8 +14124,260 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
      producto de antes no pasan al nuevo, y al volver están otra vez. */
   var PRODUCT_KEYS = FIELDS.filter(function (F) { return F.g === "plan" || F.g === "pago"; }).map(key);
   /* lo de cada pestaña: el producto, el proceso, el task y el número de la
-     aplicación */
-  var TAB_KEYS = PRODUCT_KEYS.concat(["gestion", "taskId", "appId"]);
+     aplicación; el producto de Suplementario y sus miembros ± también */
+  var TAB_KEYS = PRODUCT_KEYS.concat(["gestion", "taskId", "appId", "producto", "adicionales"]);
+  /* lo de cada póliza de Suplementario (el task y el cliente son de la nota) */
+  var POLICY_KEYS = PRODUCT_KEYS.concat(["producto", "gestion", "adicionales"]);
+
+  /* ------------------------------------- varias pólizas en Suplementario --
+     La que se ve está en la pestaña de Suplementario (S si está abierta, si
+     no su lugar en S.stash); las otras, en S.pol.otras. La primera
+     (orden[0]) usa la casilla de cobertura de siempre y las claves del
+     Network de siempre. Un documento nunca cambia la póliza que se ve. */
+  function host() { return S.line === "supp" ? S : S.stash.supp; }
+  function plainPid() { return S.pol.orden[0]; }
+  function polRecord(pid) { return pid === S.pol.cur ? host() || null : S.pol.otras[pid] || null; }
+  function hasPolicy(pid) { return S.pol.orden.indexOf(pid) >= 0; }
+  function hostNet() { var h = host(); return h ? (h === S ? S.f.net : h.net) : null; }
+  function suppKinds() { return C.LINES.supp.network.map(function (n) { return n.k; }); }
+  /* se ve otra póliza que no es la primera */
+  function otraPolizaVisible() { return S.line === "supp" && S.pol.cur !== plainPid(); }
+  /* ¿la póliza que se ve cubre a la persona? */
+  function cubreAqui(p) { return N.cobOf(p, S.pol.cur, plainPid()); }
+  /* cada póliza con lo suyo sobre d (o solo sus datos, para nombrarla) */
+  function polViews(d) {
+    var plain = plainPid(), fresh = freshFields();
+    return S.pol.orden.map(function (pid) {
+      var rec = polRecord(pid);
+      return N.policyView(d || { line: "supp" }, rec ? { f: rec.f } : null, POLICY_KEYS, fresh, { pid: pid, plain: plain, suffix: N.netSuffix(pid, plain) });
+    });
+  }
+  function polLabel(pid) {
+    var vs = polViews();
+    return N.policyLabel(vs[S.pol.orden.indexOf(pid)], vs);
+  }
+  /* el título de Plan y Pago dice de qué póliza es */
+  function polTitle() { return S.line === "supp" && S.pol.orden.length > 1 ? " · " + polLabel(S.pol.cur) : ""; }
+  /* el proceso de una póliza nueva vuelve a un valor válido */
+  function fixGestion(rec) {
+    var gs = C.LINES.supp.gestiones;
+    if (rec && !gs.some(function (g) { return g.v === rec.f.gestion; })) { rec.f.gestion = gs[0].v; }
+  }
+  /* Pone otra póliza en la pestaña de Suplementario (las casillas del
+     Network se quedan: cada póliza tiene sus claves). show: el agente la
+     eligió, se vuelve a dibujar como al cambiar de línea. */
+  function swapPolicy(to, show) {
+    var from = S.pol.cur, h = host();
+    /* sin la pestaña abierta nunca hay otra póliza */
+    if (to === from || !h || !hasPolicy(to)) { return; }
+    N.swapLine(h, S.pol.otras, from, to, POLICY_KEYS, freshFields(), true);
+    S.pol.cur = to;
+    fixGestion(h);
+    if (show && S.line === "supp") { policyShown(); }
+  }
+  /* se ve otra póliza: como al cambiar de línea */
+  function policyShown() {
+    afterOutcomeChange();
+    syncCarrierChoice();
+    each($("form").querySelectorAll(".bad"), function (x) { x.classList.remove("bad"); });
+    renderFiles(); renderNetwork(); renderPicker(); syncInputs(); refresh();
+  }
+  function createPolicy() {
+    var pid = S.pol.next++;
+    S.pol.orden.push(pid);
+    return pid;
+  }
+  /* La póliza pid pasa a ser la primera: su cobertura va a la casilla de
+     siempre y sus casillas del Network a las claves de siempre. */
+  function promote(pid) {
+    var plain = plainPid();
+    S.f.personas.forEach(function (p) {
+      var c = p.cob && p.cob[pid];
+      p.cobertura = N.cobOf(p, pid, plain);
+      if (p.hand) { delete p.hand.cobertura; }
+      if (c && c.src === "hand") { (p.hand = p.hand || {}).cobertura = true; } else if (c && p.orig) { p.orig.cobertura = p.cobertura; }
+      if (p.cob) { delete p.cob[pid]; }
+    });
+    var net = hostNet();
+    if (net) { suppKinds().forEach(function (k) { N.moveDocKey({ net: net }, S.files, k + ":p" + pid, k); }); }
+  }
+  /* Quitar una póliza: si se ve, se pasa a la de al lado; si es la primera,
+     la siguiente toma su lugar. Sus casillas del Network se van con ella. */
+  function deletePolicy(pid) {
+    var i = S.pol.orden.indexOf(pid);
+    if (i < 0 || S.pol.orden.length < 2) { return; }
+    if (pid === S.pol.cur) { swapPolicy(S.pol.orden[i + 1] != null ? S.pol.orden[i + 1] : S.pol.orden[i - 1]); }
+    var net = hostNet(), suf = N.netSuffix(pid, plainPid());
+    if (net) { suppKinds().forEach(function (k) { delete net[k + suf]; }); }
+    if (i === 0) { promote(S.pol.orden[1]); }
+    S.pol.orden.splice(S.pol.orden.indexOf(pid), 1);
+    delete S.pol.otras[pid];
+    S.f.personas.forEach(function (p) { if (p.cob) { delete p.cob[pid]; } });
+    S.files.forEach(function (f) { if (f.pid === pid) { delete f.pid; delete f.pidBy; } });
+  }
+  /* una póliza sin nada escrito y sin documentos, que no se ve, sobra; y la
+     del documento que se quitó (gone), aunque se vea: se muestra otra */
+  /* lo escrito a mano (también el producto o a quién cubre) la deja */
+  function dropBlankPolicies(gone) {
+    var fresh = freshFields(), quitadas = 0, cur = S.pol.cur;
+    S.pol.orden.slice().forEach(function (pid) {
+      if (S.pol.orden.length < 2 || (pid === S.pol.cur && pid !== gone)) { return; }
+      var rec = polRecord(pid);
+      if ((rec && N.policyFilled(rec.f)) || S.files.some(function (f) { return f.pid === pid; })) { return; }
+      if (policyHasValues(pid) || (rec && rec.f.producto !== fresh.producto) || coberturaAMano(pid)) { return; }
+      deletePolicy(pid);
+      quitadas++;
+    });
+    if (!quitadas) { return; }
+    retryWhichPolicy();
+    /* se ve otra póliza: como al elegirla (quien llama vuelve a dibujar) */
+    if (S.pol.cur !== cur && S.line === "supp") {
+      afterOutcomeChange(); syncCarrierChoice();
+      each($("form").querySelectorAll(".bad"), function (x) { x.classList.remove("bad"); });
+    }
+  }
+  /* el agente marcó a mano a quién cubre la póliza */
+  function coberturaAMano(pid) {
+    var plain = pid === plainPid();
+    return S.f.personas.some(function (p) {
+      return plain ? !!(p.hand && p.hand.cobertura) : !!(p.cob && p.cob[pid] && p.cob[pid].src === "hand");
+    });
+  }
+  /* quedaron menos pólizas: el recibo que no se sabía de cuál era se vuelve
+     a ubicar (con una sola, va a esa) */
+  function retryWhichPolicy() {
+    S.files.forEach(function (f) { if (f.held && !f.force && f.held.some(isWhichPolicy)) { useFile(f); } });
+  }
+  /* ¿tiene algo escrito? (para pedir confirmación antes de quitarla) */
+  function policyHasValues(pid) {
+    var rec = polRecord(pid), fresh = freshFields();
+    if (!rec) { return false; }
+    return POLICY_KEYS.some(function (k) {
+      var v = rec.f[k];
+      return k !== "gestion" && k !== "producto" && typeof v === "string" && U.collapse(v) && v !== fresh[k];
+    });
+  }
+  /* las pólizas para N.pickPolicy: su producto cuenta si lo trajo un
+     documento o el agente lo cambió */
+  /* o si su aplicación lo trae (ya revisado, el producto no está en dorado;
+     al volver a usar los documentos, el que se vació no cuenta) */
+  function polList() {
+    var freshProd = freshFields().producto;
+    return S.pol.orden.map(function (pid) {
+      var rec = polRecord(pid), f = rec ? rec.f : freshFields(), auto = rec ? rec.auto : {};
+      var conApp = S.files.some(function (x) {
+        return !x.held && x.usedIn === "supp" && x.pid === pid && !!x.res && (x.res.type === "supp_app" || x.res.type === "supp_card") &&
+          !!x.res.fields && x.res.fields.producto === f.producto;
+      });
+      return { pid: pid, f: f, prod: auto.producto === true || f.producto !== freshProd || conApp ? (f.producto || "") : "", blank: !N.policyFilled(f) };
+    });
+  }
+  var SUPP_DOCS = { supp_app: true, supp_card: true, pay: true };
+  /* el recibo que se leyó antes con su compañía (releído puede no traerla) */
+  function routedRes(entry) {
+    var res = entry.res;
+    if (res.type === "pay" && !U.collapse(res.fields && res.fields.compania) && entry.carrier) {
+      res = Object.assign({}, res, { fields: Object.assign({}, res.fields, { compania: entry.carrier }) });
+    }
+    return res;
+  }
+  /* A qué póliza va un documento de Suplementario: la suya si sigue, si no
+     la que elige N.pickPolicy ("new": una nueva; "": no se sabe). */
+  function routePolicy(entry) {
+    if (entry.pid === "new" || (entry.pid != null && hasPolicy(entry.pid))) { return { pid: entry.pid, by: entry.pidBy || "" }; }
+    return N.pickPolicy(polList(), routedRes(entry), { cur: S.pol.cur });
+  }
+  var WHICH_POLICY = "no se sabe de qué póliza es (elígela en «Póliza»)";
+  function isWhichPolicy(why) { return why === WHICH_POLICY; }
+  /* los motivos con que «Es otra póliza» se ofrece */
+  function otraPolizaWhy(why) { return /^otra póliza|^otra compañía/.test(why) || isWhichPolicy(why); }
+  /* Llegó una aplicación que empezó o llenó una póliza: los recibos y las
+     tarjetas que se pusieron sin saber bien de cuál (solo por la compañía,
+     o por ser la única) y los que no se sabía de cuál se vuelven a ubicar. */
+  /* también el apartado por ser de otra póliza u otra compañía (la tarjeta
+     o el recibo que llegó antes que su aplicación): se vuelve a elegir su
+     póliza, salvo la que eligió el agente. El de otro cliente, no. */
+  function recheckPolicies(except) {
+    var moved = false, held = [];
+    S.files.forEach(function (f) {
+      if (f === except || !f.res || !SUPP_DOCS[f.res.type] || f.res.type === "supp_app") { return; }
+      if (f.held) {
+        if (f.held.some(isWhichPolicy)) { held.push(f); }
+        else if (!f.force && suppDoc(f) && f.held.every(otraPolizaWhy)) {
+          if (f.pidBy !== "agent") { delete f.pid; delete f.pidBy; }
+          held.push(f);
+        }
+        return;
+      }
+      if (f.usedIn !== "supp" || f.pid == null || ["carrier", "only", ""].indexOf(f.pidBy || "") < 0) { return; }
+      var r = N.pickPolicy(polList(), routedRes(f), { cur: S.pol.cur });
+      if (r.pid && r.pid !== "new" && hasPolicy(r.pid) && r.pid !== f.pid) { f.pid = r.pid; f.pidBy = r.by; moved = true; }
+    });
+    /* volver a usar los documentos también usa los apartados */
+    if (moved) { redoDocs(null); } else { held.forEach(useFile); }
+  }
+
+  /* La barra de pólizas (con dos o más): una por póliza, la que se ve
+     marcada; un punto si tiene datos leídos por revisar; ✕ en las que no
+     tienen documentos. «+ Otra póliza» siempre en Suplementario. */
+  /* La barra solo se vuelve a hacer si cambian sus pólizas o sus ✕: el clic
+     en una póliza justo después de escribir en un campo (que llama a
+     refresh al salir) no cae en un botón que ya no está */
+  var polSig = null, polShape = null;
+  function renderPolicies() {
+    var supp = S.line === "supp", bar = $("polBar");
+    $("btnOtraPoliza").hidden = !supp;
+    var multi = supp && S.pol.orden.length > 1;
+    bar.hidden = !multi;
+    var vs = multi ? polViews() : [];
+    var chips = vs.map(function (v) {
+      var on = v.pid === S.pol.cur, rec = S.pol.otras[v.pid];
+      return {
+        pid: v.pid, label: N.policyLabel(v, vs), on: on,
+        dot: !on && !!rec && Object.keys(rec.auto).some(function (k) { return rec.auto[k] === true; }),
+        del: !S.files.some(function (f) { return f.pid === v.pid; })
+      };
+    });
+    var sig = JSON.stringify(chips);
+    if (sig === polSig) { return; }
+    polSig = sig;
+    var shape = chips.map(function (c) { return c.pid + (c.del ? "x" : ""); }).join(",");
+    var items = bar.querySelectorAll(".pol-item");
+    /* las mismas pólizas: se cambia lo que dicen, sin quitar los botones */
+    if (shape === polShape && items.length === chips.length) {
+      chips.forEach(function (c, i) { fillPolItem(items[i], c); });
+      return;
+    }
+    polShape = shape;
+    bar.textContent = "";
+    chips.forEach(function (c) {
+      var item = el("span", "pol-item"), b = el("button", "chip pol-chip", c.label);
+      b.type = "button"; b.dataset.pol = c.pid;
+      b.setAttribute("role", "radio");
+      item.appendChild(b);
+      if (c.del) {
+        var x = el("button", "icon-btn tiny", "✕");
+        x.type = "button"; x.dataset.polDel = c.pid;
+        item.appendChild(x);
+      }
+      fillPolItem(item, c);
+      bar.appendChild(item);
+    });
+  }
+  function fillPolItem(item, c) {
+    var b = item.querySelector(".pol-chip"), x = item.querySelector("[data-pol-del]"), dot = b.querySelector(".pol-dot");
+    var txt = b.firstChild && b.firstChild.nodeType === 3 ? b.firstChild : b.insertBefore(document.createTextNode(""), b.firstChild);
+    if (txt.nodeValue !== c.label) { txt.nodeValue = c.label; }
+    b.classList.toggle("on", c.on);
+    b.setAttribute("aria-checked", c.on ? "true" : "false");
+    if (c.dot && !dot) { dot = el("span", "pol-dot"); dot.setAttribute("aria-hidden", "true"); b.appendChild(dot); }
+    if (!c.dot && dot) { b.removeChild(dot); }
+    if (c.dot) {
+      b.title = "Tiene datos leídos por revisar";
+      b.setAttribute("aria-label", c.label + ", con datos por revisar");
+    } else { b.removeAttribute("title"); b.removeAttribute("aria-label"); }
+    if (x) { x.setAttribute("aria-label", "Quitar la póliza " + c.label); }
+  }
 
   /* Pone la pestaña de otra línea con lo suyo (N.swapLine): compañía, plan,
      prima, pago, proceso y resultado, casillas del Network y los textos
@@ -13765,6 +14419,8 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     /* las personas del hogar que trajo un documento eran de la otra línea */
     S.f.personas = S.f.personas.filter(function (p) { return p.titular || !p.auto; });
     S.f.personas.forEach(unfillPersona);
+    /* y a quién cubría cada póliza según sus documentos */
+    N.dropDocCob(S.f.personas);
     S.f.hogarPdf = false;
     S.f.grupos = []; S.f.titularPlan = "";
     afterOutcomeChange();
@@ -13807,8 +14463,18 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     var l = f.lineFor;
     if (!l || l === S.line) { return true; }
     if (S.files.some(function (x) { return lined(x) && x.res.line === l; })) { return false; }
-    var snap = S.stash[l];
+    /* en Suplementario, la póliza del recibo */
+    var snap = l === "supp" && hasPolicy(f.pid) ? polRecord(f.pid) : S.stash[l];
     return !snap || !["compania", "plan", "prima"].some(function (k) { return U.collapse(snap.f[k]) && snap.auto[k] !== true; });
+  }
+  /* Lo que llenó en su pestaña un documento sin línea propia que se va a
+     otra: en Suplementario, en su póliza (las casillas del Network son de la
+     pestaña). */
+  function dropOrphan(f) {
+    var tab = S.stash[f.lineFor];
+    if (f.lineFor !== "supp" || !hasPolicy(f.pid) || f.pid === S.pol.cur) { N.dropDocValues(tab, freshFields(), [f.res.net]); return; }
+    if (S.pol.otras[f.pid]) { N.dropDocValues(S.pol.otras[f.pid], freshFields(), []); }
+    if (tab.net && f.res.net) { tab.net[f.res.net] = false; }
   }
 
   /* Usa un documento leído: si no coincide con el caso (otro cliente, otra
@@ -13828,12 +14494,21 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     var own = entry.res.line && entry.res.count > 0 ? entry.res.line : "";
     var target = own || (entry.res.line ? S.line : N.homeLine(entry.res) || entry.lineFor || entry.dropLine || S.line);
     if (!entry.res.line && entry.text != null && entry.readFor !== target) { readEntry(entry, target); }
+    /* en Suplementario, a qué póliza va (la aplicación de otro producto
+       empieza otra; un recibo que puede ser de varias se aparta) */
+    var pol = target === "supp" && SUPP_DOCS[entry.res.type] ? routePolicy(entry) : null;
+    if (pol && !pol.pid && entry.force) { pol = { pid: S.pol.cur, by: "" }; }
     /* se compara con lo de esa pestaña. El de otro cliente sigue apartado si
        el caso se quedó sin nombre con qué compararlo: no pasa a ser el caso
        sin «Usar igual» */
-    var who = target === S.line ? caseIdentity() : N.lineIdentity(S.f, S.stash[target]);
+    /* y, en Suplementario, con lo de su póliza */
+    var who = pol && pol.pid !== S.pol.cur ? N.lineIdentity(S.f, { f: (polRecord(pol.pid) || { f: {} }).f })
+      : target === S.line ? caseIdentity() : N.lineIdentity(S.f, S.stash[target]);
     who.conocidos = knownNames(entry);
     var why = entry.force ? [] : N.keepOtherClient(before, N.docConflicts(who, target, entry.res, entry.carrier), who);
+    /* «Es otra póliza»: no es la de otro número ni la de otra compañía */
+    if (pol && entry.pid === "new" && entry.pidBy === "agent") { why = why.filter(N.isOtherClient); }
+    if (pol && !pol.pid && !entry.force) { why = why.concat([WHICH_POLICY]); }
     if (why.length) { entry.held = why; delete entry.lineFor; return; }
     var lineBefore = S.line, hogarBefore = hogarFirma();
     if (!entry.seq) { entry.seq = ++S.seq; }
@@ -13845,6 +14520,19 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     }
     if (!entry.res.line) { entry.lineFor = S.line; }
     entry.usedIn = S.line;
+    /* se usa en su póliza y se vuelve a la que se veía */
+    var back = null, created = false;
+    if (pol) {
+      var pid = pol.pid;
+      if (pid === "new") { pid = createPolicy(); created = true; }
+      if (pid !== S.pol.cur) { back = S.pol.cur; swapPolicy(pid); }
+      entry.pid = pid; entry.pidBy = pol.by;
+      /* su casilla del Network es la de su póliza */
+      if (entry.res.net) { entry.res.net = N.kindOf(entry.res.net) + N.netSuffix(pid, plainPid()); }
+    } else if (entry.res.net) {
+      /* fuera de Suplementario, la clave de siempre */
+      entry.res.net = entry.res.net.replace(/:p\d+$/, "");
+    }
     /* con «Usar igual», lo que el caso no tenía al pulsarlo */
     if (entry.force && !entry.fill) { entry.fill = N.CASE_KEYS.filter(function (k) { return !U.collapse(S.f[k]); }); }
     var outcomeBefore = S.outcome, gestionBefore = S.f.gestion;
@@ -13856,6 +14544,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       if (!S.reapplying) { S.chosen.outcome = false; }
       if (outcomeBefore !== pushed && !S.outcomeBase) { S.outcomeBase = { outcome: outcomeBefore, gestion: gestionBefore }; }
     }
+    if (back != null) { swapPolicy(back); }
     if (away) { swapProduct(away); }
     if (own && S.line !== lineBefore) {
       /* la línea de antes de que un documento la cambiara */
@@ -13866,7 +14555,9 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
          suya */
       if (!S.reapplying) {
         S.files.filter(function (f) { return f !== entry && huerfano(f); }).forEach(function (f) {
-          if (f.lineFor && f.lineFor !== S.line && S.stash[f.lineFor]) { N.dropDocValues(S.stash[f.lineFor], freshFields(), [f.res.net]); }
+          if (f.lineFor && f.lineFor !== S.line && S.stash[f.lineFor]) { dropOrphan(f); }
+          /* el que deja Suplementario deja su póliza */
+          if (S.line !== "supp") { delete f.pid; delete f.pidBy; }
           delete f.lineFor; delete f.dropLine;
           useFile(f);
         });
@@ -13876,6 +14567,9 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
        documento del cónyuge o de un hijo soltado antes que el App Summary deja
        de parecer de otro cliente */
     if (!S.reapplying && hogarFirma() !== hogarBefore) { recheckOtherClients(entry); }
+    /* una aplicación empezó o llenó una póliza: los recibos y tarjetas que
+       se pusieron sin saber bien de cuál se vuelven a ubicar */
+    if (!S.reapplying && pol && entry.res.type === "supp_app" && (created || pol.by === "new" || pol.by === "empty")) { recheckPolicies(entry); }
   }
   function recheckOtherClients(except) {
     S.files.forEach(function (f) { if (f !== except && f.held && !f.force && f.held.some(N.isOtherClient)) { useFile(f); } });
@@ -13920,7 +14614,14 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     var i = S.files.indexOf(entry);
     if (i < 0) { return; }
     S.files.splice(i, 1);
-    var fresh = freshFields();
+    redoDocs(entry);
+  }
+  /* Deshace lo que llenaron los documentos y los vuelve a usar en el mismo
+     orden. entry: el que se quitó (null: solo se vuelven a usar, porque un
+     documento cambió de póliza). Cada uno vuelve a su póliza y la que se ve
+     no cambia. */
+  function redoDocs(entry) {
+    var fresh = freshFields(), curBefore = S.pol.cur;
     Object.keys(S.auto).forEach(function (k) {
       if (S.auto[k] !== true) { return; }
       resetField(k, fresh);
@@ -13941,16 +14642,19 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
        documentos que se usaron en ella (lo marcado a mano en otra pestaña se
        queda, y uno que nunca se usó no marcó nada) */
     function netOf(l) {
-      return [entry].concat(S.files).filter(function (f) { return f.usedIn === l; })
+      return (entry ? [entry] : []).concat(S.files).filter(function (f) { return f.usedIn === l; })
         .map(function (f) { return f.res && f.res.net; }).filter(Boolean);
     }
     netOf(S.line).forEach(function (k) { S.f.net[k] = false; });
     /* en las otras pestañas también se suelta lo de los documentos: los que
        quedan lo vuelven a llenar al usarse otra vez */
     Object.keys(S.stash).forEach(function (l) { N.dropDocValues(S.stash[l], freshFields(), netOf(l)); });
+    /* y en las otras pólizas de Suplementario, con a quién cubrían */
+    Object.keys(S.pol.otras).forEach(function (pid) { N.dropDocValues(S.pol.otras[pid], freshFields(), []); });
+    N.dropDocCob(S.f.personas);
     /* si los documentos habían cambiado de línea y no queda ninguno de la de
        ahora, se vuelve a la de antes */
-    if (S.lineBase && S.lineBase !== S.line && entry.res && entry.res.line === S.line &&
+    if (entry && S.lineBase && S.lineBase !== S.line && entry.res && entry.res.line === S.line &&
         !S.files.some(function (f) { return lined(f) && f.res.line === S.line; })) {
       switchLine(S.lineBase);
     }
@@ -13958,7 +14662,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
        cotización: Pendiente; una cobertura detenida: Cancelación) si ningún
        otro de su pestaña pone ese mismo: se vuelve al de antes, y los que
        quedan ponen el suyo al usarse */
-    var pushed = entry.pushes ? pushedOutcome(entry) : "";
+    var pushed = entry && entry.pushes ? pushedOutcome(entry) : "";
     function pushes(f, l) { return !f.held && !!f.pushes && f.usedIn === l; }
     /* el resultado de una pestaña lo puso un documento y ya ninguno lo pone */
     function backTab(t, l, outcome) {
@@ -13989,6 +14693,9 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     var firma;
     do { firma = hogarFirma(); recheckOtherClients(null); } while (hogarFirma() !== firma);
     if (S.line !== home) { swapProduct(home); }
+    /* la póliza que se veía sigue a la vista, cada una con un proceso válido */
+    if (S.pol.cur !== curBefore) { swapPolicy(curBefore); }
+    Object.keys(S.pol.otras).forEach(function (pid) { fixGestion(S.pol.otras[pid]); });
     S.lineBase = lineBase;
     /* también si al volver a usarlos el que lo ponía quedó apartado */
     if (S.outcome === "cancelada" || S.outcome === "pendiente") { back(S.outcome); }
@@ -14023,8 +14730,14 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     delete fields.escritura;
     /* la aplicación suplementaria asegura primero a alguien que no es el
        titular del caso: su tabla, su DOB y su sexo no se usan */
+    /* la aplicación de otra póliza (no la primera) marca a quién asegura:
+       su tabla se usa, pero su primera fila no es el titular del caso: lo es
+       la fila con su nombre, si la hay */
+    var otraPol = S.line === "supp" && res.type === "supp_app" && S.pol.cur !== plainPid();
     if (S.line === "supp" && N.tablaAjena(S.f, fields)) {
-      delete fields.personas; delete fields.dob; delete fields.genero;
+      if (otraPol && fields.personas) { fields.personas = N.titularRows(S.f, fields.personas); }
+      else { delete fields.personas; }
+      delete fields.dob; delete fields.genero;
       /* ni su nombre reemplaza al titular que ya está: nombre y datos van juntos */
       if (U.collapse(S.f.nombres + " " + S.f.apellidos)) { delete fields.nombres; delete fields.apellidos; }
     }
@@ -14053,7 +14766,8 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       ["compania", "plan", "prima"].forEach(function (k) { if (one[k]) { fields[k] = one[k]; } });
       delete special.planes;
     }
-    if (keepCase) { fields = N.keepCaseFields(S.f, fields, fill, PRODUCT_KEYS); }
+    /* en Suplementario, «Usar igual» tampoco cambia el producto */
+    if (keepCase) { fields = N.keepCaseFields(S.f, fields, fill, S.line === "supp" ? PRODUCT_KEYS.concat("producto") : PRODUCT_KEYS); }
     Object.keys(fields).forEach(function (k) {
       var v = fields[k];
       if (isMoney(k)) { v = U.parseMoney(v); }
@@ -14109,7 +14823,12 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
        aseguran): parentesco, estatus, ingreso anual y DOB. El DOB del
        documento es del titular. */
     if (S.line === "oc" || S.line === "supp") {
+      var antes = otraPol ? S.f.personas.slice() : null;
       if (special.personas) { applied += N.mergeHousehold(S.f, special.personas, rank, false, S.line === "supp"); }
+      /* quién cubre esta póliza; quien entró por ella no tiene la primera */
+      if (otraPol) { N.coverPolicy(S.f, special.personas || [], S.pol.cur, antes); }
+      /* la de la primera vuelve a cubrir a quien otra póliza le había quitado */
+      else if (S.line === "supp" && res.type === "supp_app") { N.coverPlain(S.f, special.personas || []); }
       var dob = U.parseDate(special.dob);
       if (dob) { applied += N.mergeHousehold(S.f, [{ titular: true, dob: dob }], rank); }
     }
@@ -14186,19 +14905,64 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     return f.applied + (f.applied === 1 ? " dato" : " datos") + tail;
   }
 
+  /* la pestaña en la que se usaría un documento (como en useFile) */
+  function targetOf(f) {
+    var own = f.res.line && f.res.count > 0 ? f.res.line : "";
+    return own || (f.res.line ? S.line : N.homeLine(f.res) || f.lineFor || f.dropLine || S.line);
+  }
+  /* un documento de una póliza de Suplementario */
+  function suppDoc(f) { return !!f.res && !!SUPP_DOCS[f.res.type] && targetOf(f) === "supp"; }
+  /* el nombre de una póliza cambia al escribir en ella: el selector
+     «Póliza» de cada documento dice el de ahora */
+  function updateFilePols() {
+    var sels = $("files").querySelectorAll("select.file-pol");
+    if (!sels.length) { return; }
+    var vs = polViews();
+    each(sels, function (s) {
+      each(s.options, function (o) {
+        var i = o.value && o.value !== "new" ? S.pol.orden.indexOf(+o.value) : -1;
+        if (i < 0) { return; }
+        var l = N.policyLabel(vs[i], vs);
+        if (o.textContent !== l) { o.textContent = l; }
+      });
+    });
+  }
+
   function renderFiles() {
     var ul = $("files");
     ul.textContent = "";
+    /* con varias pólizas, cada documento de Suplementario dice de cuál es */
+    var multi = S.pol.orden.length > 1, vs = multi ? polViews() : [];
     S.files.forEach(function (f, i) {
       var li = el("li", "file " + f.status + (f.held ? " held" : f.status === "ok" && !f.applied ? " none" : ""));
       li.appendChild(el("span", "file-type", f.res ? f.res.label : "Documento"));
       li.appendChild(el("span", "file-name", f.name));
       li.appendChild(el("span", "file-meta", fileStatusText(f)));
+      if (multi && f.status !== "reading" && suppDoc(f)) {
+        var ps = el("select", "file-pol");
+        ps.dataset.polFor = i;
+        ps.setAttribute("aria-label", "Póliza de " + f.name);
+        ps.title = "Póliza";
+        var opts = (hasPolicy(f.pid) ? [] : [{ v: "", l: "¿De qué póliza?" }])
+          .concat(vs.map(function (v) { return { v: String(v.pid), l: N.policyLabel(v, vs) }; }))
+          .concat([{ v: "new", l: "Otra póliza (nueva)" }]);
+        fillSelect(ps, opts);
+        ps.value = hasPolicy(f.pid) ? String(f.pid) : "";
+        li.appendChild(ps);
+      }
       if (f.held) {
         var use = el("button", "link-btn", "Usar igual");
         use.type = "button"; use.dataset.force = i;
         use.setAttribute("aria-label", "Usar " + f.name + " aunque no coincida con el caso");
         li.appendChild(use);
+        /* la aplicación de otro número o de otra compañía (o un recibo que
+           no se sabe de cuál es) puede ser otra póliza del cliente */
+        if (suppDoc(f) && f.held.some(otraPolizaWhy)) {
+          var otra = el("button", "link-btn", "Es otra póliza");
+          otra.type = "button"; otra.dataset.otra = i;
+          otra.setAttribute("aria-label", "Usar " + f.name + " como otra póliza del cliente");
+          li.appendChild(otra);
+        }
       }
       if (f.text) {
         var v = el("button", "link-btn", "Ver texto");
@@ -15338,14 +16102,48 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
 
     $("btnReviewed").addEventListener("click", function () {
       Object.keys(S.auto).forEach(function (k) { if (S.auto[k] === true) { delete S.auto[k]; } });
+      /* y lo leído en las otras pólizas de Suplementario */
+      if (S.line === "supp") {
+        Object.keys(S.pol.otras).forEach(function (pid) {
+          var a = S.pol.otras[pid].auto;
+          Object.keys(a).forEach(function (k) { if (a[k] === true) { delete a[k]; } });
+        });
+      }
       confirmReviewed("");
+    });
+
+    /* pólizas de Suplementario: ver otra, agregar una o quitar una sin documentos */
+    $("polBar").addEventListener("click", function (e) {
+      var b = e.target.closest("button");
+      if (!b) { return; }
+      if (b.dataset.pol != null) {
+        swapPolicy(+b.dataset.pol, true);
+        var on = $("polBar").querySelector('[data-pol="' + S.pol.cur + '"]');
+        if (on) { on.focus(); }
+        return;
+      }
+      if (b.dataset.polDel != null) {
+        var pid = +b.dataset.polDel, label = polLabel(pid);
+        if (policyHasValues(pid) && !window.confirm("La póliza «" + label + "» tiene datos escritos. ¿Quitarla?")) { return; }
+        var visible = pid === S.pol.cur;
+        deletePolicy(pid);
+        retryWhichPolicy();
+        S.dirty = true;
+        if (visible) { policyShown(); } else { renderFiles(); renderNetwork(); syncInputs(); refresh(); }
+        toast("Se quitó la póliza " + label + ".");
+      }
+    });
+    $("btnOtraPoliza").addEventListener("click", function () {
+      swapPolicy(createPolicy(), true);
+      S.dirty = true;
+      toast("Póliza nueva: llénala o suelta su aplicación.");
     });
 
     /* nueva nota */
     $("btnNew").addEventListener("click", function () {
       if (hasClientData() && S.dirty && !window.confirm("La nota actual no se ha copiado. ¿Empezar una nueva?")) { return; }
       var antes = S.files, leyendo = antes.some(function (f) { return f.status === "reading"; });
-      S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.stash = {}; S.horaFrom = ""; S.chosen = {}; S.outcomeBase = null; S.lineBase = "";
+      S.f = freshFields(); S.auto = {}; S.rank = {}; S.base = {}; S.files = []; S.stash = {}; S.pol = freshPol(); S.horaFrom = ""; S.chosen = {}; S.outcomeBase = null; S.lineBase = "";
       $("taskId").dataset.line = "";
       S.edited = freshEdited(); S.dirty = false;
       S.outcome = L().outcomes[0].id;
@@ -15413,7 +16211,10 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
       if (!b) { return; }
       if (b.dataset.remove != null) {
         var gone = S.files[+b.dataset.remove];
+        var gonePid = gone.pid;
         removeFile(gone);
+        /* la póliza que quedó vacía y sin documentos sobra */
+        dropBlankPolicies(gonePid);
         afterFilesChanged();
         /* el de otro cliente no pasó a ser el caso: se dice qué hacer si sí lo es */
         var otros = U.collapse(S.f.nombres) && U.collapse(S.f.apellidos) ? [] :
@@ -15428,7 +16229,29 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
         afterFilesChanged();
         toast(f.applied ? "Se usó " + f.name + ": " + f.applied + (f.applied === 1 ? " dato" : " datos") + ". Revísalos." : "El documento no trajo datos nuevos.");
       }
+      /* otra póliza del cliente: empieza una nueva con este documento */
+      if (b.dataset.otra != null) {
+        var fo = S.files[+b.dataset.otra];
+        fo.pid = "new"; fo.pidBy = "agent";
+        useFile(fo);
+        afterFilesChanged();
+        toast(fo.held ? fo.name + " sigue apartado: " + fo.held.join("; ") + "."
+          : "Se usó " + fo.name + " como otra póliza" + (fo.applied ? ": " + fo.applied + (fo.applied === 1 ? " dato" : " datos") + ". Revísalos." : "."));
+      }
       if (b.dataset.view != null) { openPaste(S.files[+b.dataset.view]); }
+    });
+    /* el agente dice de qué póliza es un documento: se vuelven a usar todos */
+    $("files").addEventListener("change", function (e) {
+      var t = e.target;
+      if (t.dataset.polFor == null || !t.value) { return; }
+      var f = S.files[+t.dataset.polFor];
+      if (!f) { return; }
+      var antes = f.pid;
+      f.pid = t.value === "new" ? "new" : +t.value; f.pidBy = "agent";
+      redoDocs(null);
+      /* la póliza que se quedó sin su único documento sobra, aunque se vea */
+      dropBlankPolicies(antes);
+      afterFilesChanged();
     });
 
     /* pegar texto */
