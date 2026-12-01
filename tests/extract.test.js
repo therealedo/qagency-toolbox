@@ -644,6 +644,13 @@ const OC_DOCS = {
   "OC My Plans & Programs BCBS NC Pipes": { type: "oc_plans", net: "plans", fields: { titularPlan: "DANA HOLLOWAY",
     plan: "Blue Home Bronze Standard", planId: "11512NC0400099", prima: "$101.41", appId: "4412345692", miembros: "DANA HOLLOWAY",
     nombres: "DANA", apellidos: "HOLLOWAY", efectiva: "01/01/2027", estado: "Active", compania: "BCBS OF NC", telCompania: "(800) 324-4973", anio: "2027" } },
+  /* Oscar parte el nombre después del "|" y el botón queda en medio
+     ("Silver Core Plan CSR 200 | with" / "Go to my plan benefits" /
+     "AdventHealth"): la línea de encima del Plan ID no trae el "|", pero el
+     plan sigue siendo lo de antes del primero, no "AdventHealth" */
+  "OC My Plans & Programs Oscar Network": { type: "oc_plans", net: "plans", fields: { titularPlan: "MARISOL ANDREA VIDAL CRUZ",
+    plan: "Silver Core Plan CSR 200", planId: "21525FL0010012", prima: "$130.40", appId: "4412345693", miembros: "MARISOL ANDREA VIDAL CRUZ\nTOMAS REY",
+    nombres: "MARISOL ANDREA", apellidos: "VIDAL CRUZ", efectiva: "01/01/2027", estado: "Initial enrollment", compania: carrierOf("oc", "Oscar"), anio: "2027" } },
   /* la guía que viene detrás de la carta habla de documentos: nadie los pidió */
   "OC Eligibility Notice": { type: "oc_elig", net: "eligibility", fields: {
     appId: "4412345678", anio: "2027", nombres: "LAURA", apellidos: "RAMOS", ingreso: "$31,200.00", fechaElig: "11/04/2026" } },

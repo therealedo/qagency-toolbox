@@ -771,8 +771,10 @@
         /* beneficios separados por "|" en varias líneas, con el botón en
            medio ("Blue Home Bronze Standard | $50 PCP" / "Go to my plan
            benefits" / "| $25 Tier 1 Rx | HSA Eligible |" / "Integrated |
-           with Novant Health"): se sube mientras siga el "|" */
-        if (c.indexOf("|") >= 0) {
+           with Novant Health"): se sube mientras siga el "|". También cuando
+           el "|" queda solo arriba, con el botón en medio ("Silver Core Plan
+           CSR 200 | with" / "Go to my plan benefits" / "AdventHealth") */
+        if (c.indexOf("|") >= 0 || top === j) {
           for (var q = j - 1; q >= 0 && q >= j - 6; q--) {
             var pipe = nameCell(doc.lines[q]);
             if (pipe === null) { continue; }
