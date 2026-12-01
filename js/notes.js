@@ -733,7 +733,12 @@
     var cov = conCobertura(d);
     var raw = (Array.isArray(d.grupos) ? d.grupos : []).filter(function (g) { return g && (g.miembros || []).length; });
     if (!cov.length || raw.length > 1) { return null; }
-    if (!raw.length && cov.length > 1 && !cov.some(function (p) { return p.parentesco === "Padre/Madre"; })) { return null; }
+    /* sin My Plans & Programs: los padres del titular (uno o los dos), solos o
+       con sus hijos (los hermanos del titular). Un abuelo con un nieto, o
+       varios hijos sin un padre, van en grupos aparte. */
+    var rel = function (r) { return function (p) { return p.parentesco === r; }; };
+    if (!raw.length && cov.length > 1 && !(cov.some(rel("Padre/Madre")) &&
+        cov.every(function (p) { return p.parentesco === "Padre/Madre" || p.parentesco === "Hermano/a"; }))) { return null; }
     var c = cabeza(cov);
     return { lead: c.lead, miembros: cov, opciones: c.opciones };
   }
@@ -746,13 +751,21 @@
       !personas(d).some(function (p) { return p.parentesco === "Cónyuge" && p.cobertura; });
   }
   /* De quiénes se ve la casilla del código Q: las personas de las líneas del
-     reporte; en Pendiente, sin reporte, las del único grupo. */
+     reporte; en Pendiente, sin reporte, las del único grupo cuando hay a
+     quién elegir y algo que guardar (el Consent, la Hoja de cambios). */
   function casillasQ(d) {
     var out = [];
     reportLines(d).forEach(function (r) { r.opciones.forEach(function (i) { if (out.indexOf(i) < 0) { out.push(i); } }); });
-    var uno = outcomeOf(d).id === "pendiente" ? unSoloGrupo(d) : null;
+    var uno = pendienteElige(d);
     if (uno) { uno.opciones.forEach(function (p) { if (out.indexOf(p.idx) < 0) { out.push(p.idx); } }); }
     return out;
+  }
+  /* Pendiente con varios del único grupo y algo que guardar: el código Q
+     decide a nombre de quién van los archivos. */
+  function pendienteElige(d) {
+    if (outcomeOf(d).id !== "pendiente" || !networkOf(d).length) { return null; }
+    var uno = unSoloGrupo(d);
+    return uno && uno.miembros.length > 1 ? uno : null;
   }
   /* Quién lleva la línea de un grupo de varios: quien tiene un código Q de
      verdad; si no, quien tiene New o Sin Code; si no, el primero. opciones:
@@ -2485,8 +2498,8 @@
       if (!val(d.anio)) { w.push("Reporte: falta el año del plan."); }
     }
     /* Pendiente sin el titular: los archivos van a nombre de quien tiene el código Q */
-    var pend = outcomeOf(d).id === "pendiente" && networkOf(d).length ? unSoloGrupo(d) : null;
-    if (pend && pend.opciones.length > 1 && !codigoDe(pend.lead)) {
+    var pend = pendienteElige(d);
+    if (pend && !codigoDe(pend.lead) && d.codigoTipo !== "New" && d.codigoTipo !== "Sin Code") {
       w.push("Archivos: falta el código Q de " + listaO(pend.opciones.map(function (p) { return p.first; })) + " (los archivos van a nombre de quien lo tiene).");
     }
     /* grupos en planes distintos: cada plan tiene su Summary of Benefits */
