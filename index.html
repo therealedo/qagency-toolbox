@@ -142,6 +142,8 @@
             <div class="field-label" id="outcomeLabel">¿En qué quedó la gestión?</div>
             <div class="chips" id="outcomes" role="radiogroup" aria-labelledby="outcomeLabel"></div>
             <p class="picker-desc" id="outcomeDesc"></p>
+            <!-- Suplementario: otra póliza del cliente en la misma nota -->
+            <button type="button" class="link-btn pol-add" id="btnOtraPoliza" hidden>+ Otra póliza</button>
           </div>
         </section>
 
@@ -169,6 +171,8 @@
 
         <!-- revisar uno a uno lo leído de los documentos; abrir o cerrar todas las secciones -->
         <div class="formbar" id="formBar">
+          <!-- Suplementario con dos o más pólizas: cuál se ve en el formulario -->
+          <div class="chips pol-bar" id="polBar" role="radiogroup" aria-label="Pólizas" hidden></div>
           <span class="formbar-count" id="reviewCount"></span>
           <button type="button" class="btn small primary" id="btnReviewStep" title="Confirma el dato donde está el cursor y va al siguiente (Alt + Enter)" hidden>✓ Bien, siguiente <kbd>Alt</kbd><kbd>Enter</kbd></button>
           <button type="button" class="link-btn formbar-all" id="btnOpenAll">Abrir todo</button>
