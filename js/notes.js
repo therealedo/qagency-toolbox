@@ -1201,11 +1201,13 @@
   function headerSuppMulti(d) {
     var vs = d.polizas;
     if (outcomeOf(d).id !== "cotizacion") { return header(vs[0]); }
-    /* cada producto con quienes cubre, si no es solo el titular */
-    return talk(d) + ", desea cotizar " + lista(vs.map(function (v) {
+    /* cada producto con quienes cubre, si no es solo el titular; dos
+       dentales iguales se dicen una vez */
+    var frases = vs.map(function (v) {
       var otros = conCobertura(v).some(function (p) { return !p.titular; });
       return productOf(v).sms + (otros ? " para " + cubiertos(v) : "");
-    })) + ".";
+    });
+    return talk(d) + ", desea cotizar " + lista(frases.filter(function (x, i) { return frases.indexOf(x) === i; })) + ".";
   }
   function bodySuppMulti(d, add, raw) {
     var vs = d.polizas;
@@ -1639,6 +1641,18 @@
     var fila = t ? t.nombre : U.collapse(val(d.nombres) + " " + val(d.apellidos));
     return !!caso && !cabe(caso, fila);
   }
+  /* La tabla de otra póliza que asegura primero a otra persona (1. Primary
+     MARIA, 2. Spouse JUAN, el caso es Juan): su titular es la primera fila
+     que le cabe al titular del caso, no la primera de la tabla. Copias. */
+  function titularRows(f, rows) {
+    var caso = U.collapse(val((f || {}).nombres) + " " + val((f || {}).apellidos)), hay = false;
+    return (rows || []).map(function (x) {
+      var c = Object.assign({}, x);
+      delete c.titular;
+      if (!hay && caso && cabe(caso, val(c.nombre))) { c.titular = true; hay = true; }
+      return c;
+    });
+  }
   /* Quién de la lista ya está, cuando cada fila es otra persona: cada una del
      hogar recibe una sola fila, primero la de su nombre completo, y una fila
      que no es la del titular nunca es él (el hijo que se llama como el padre).
@@ -1872,15 +1886,31 @@
      cada persona de su tabla (también quien ya estaba en el hogar por otra
      póliza) sí, las demás no, salvo lo que marcó el agente en esa póliza.
      Quien entró al hogar por esta aplicación no tiene cobertura en la
-     primera. Sin tabla (Golden Rule) no marca nada: cubre al titular. */
+     primera (cobOff: la de la primera se la devuelve, coverPlain). Sin tabla
+     (Golden Rule) no marca nada: cubre al titular. */
   function coverPolicy(f, rows, pid, before) {
     if (!(rows || []).length) { return; }
     var quien = porFila(f, rows);
     (f.personas || []).forEach(function (p) {
-      if (before && before.indexOf(p) < 0) { p.cobertura = false; p.orig = p.orig || {}; p.orig.cobertura = false; }
+      if (before && before.indexOf(p) < 0) { p.cobertura = false; p.orig = p.orig || {}; p.orig.cobertura = false; p.cobOff = true; }
       p.cob = p.cob || {};
       if (p.cob[pid] && p.cob[pid].src === "hand") { return; }
       p.cob[pid] = { on: quien.indexOf(p) >= 0, src: "doc" };
+    });
+  }
+  /* La aplicación de la primera póliza leída después de la de otra («Ver
+     texto»): quien entró por la otra y está en su tabla vuelve a tener
+     cobertura en la primera. Lo que el agente cambió a mano se queda. Quien
+     no tiene cobOff no se toca. */
+  function coverPlain(f, rows) {
+    if (!(rows || []).length) { return; }
+    var quien = porFila(f, rows);
+    (f.personas || []).forEach(function (p) {
+      if (!p.cobOff || quien.indexOf(p) < 0) { return; }
+      if (!(p.hand && p.hand.cobertura)) { p.cobertura = true; }
+      p.orig = p.orig || {};
+      p.orig.cobertura = true;
+      delete p.cobOff;
     });
   }
   /* al quitar documentos, lo que marcaron en cada póliza se suelta */
@@ -1922,22 +1952,29 @@
       var p = list.filter(function (x) { return x.pid === o.cur; })[0] || list[0];
       return p ? { pid: p.pid, by: by } : null;
     }
+    /* entre varias, la de la prima que pagó; si no, no se sabe */
+    function byPrima(list) {
+      var paid = U.moneyNumber(d.pagoMonto);
+      var es = paid ? list.filter(function (p) { return U.moneyNumber(p.f.prima) === paid; }) : [];
+      return es.length === 1 ? { pid: es[0].pid, by: "prima" } : { pid: "", by: "" };
+    }
     var byNum = num ? pols.filter(function (p) { return idKey(p.f.poliza) === num && okProd(p) && (!carrier || !val(p.f.compania) || sameCo(p)); }) : [];
+    /* un recibo con un número de dos pólizas (el CustID de Golden Rule) */
+    if (byNum.length > 1 && !app) { return byPrima(byNum); }
     if (byNum.length) { return first(byNum, "poliza"); }
     if (app) {
+      /* la vacía la llena la primera aplicación, aunque el agente le haya
+         elegido otro producto */
       return first(pols.filter(function (p) { return sameCo(p) && prodCompat(p.prod, prod); }), "producto") ||
         first(pols.filter(function (p) { return prodCompat(p.prod, prod); }), "producto") ||
         first(pols.filter(function (p) { return p.blank && (!p.prod || prodCompat(p.prod, prod)); }), "empty") ||
+        first(pols.filter(function (p) { return p.blank; }), "empty") ||
         first(pols.filter(function (p) { return !p.blank && !p.prod; }), "same") ||
         (prod ? { pid: "new", by: "new" } : first(pols, "same")) || { pid: "", by: "" };
     }
     var cands = pols.filter(function (p) { return (!carrier || sameCo(p)) && okProd(p); });
     if (cands.length === 1) { return { pid: cands[0].pid, by: prod && prodCompat(cands[0].prod, prod) ? "producto" : "carrier" }; }
-    if (cands.length > 1) {
-      var paid = U.moneyNumber(d.pagoMonto);
-      var byPrima = paid ? cands.filter(function (p) { return U.moneyNumber(p.f.prima) === paid; }) : [];
-      return byPrima.length === 1 ? { pid: byPrima[0].pid, by: "prima" } : { pid: "", by: "" };
-    }
+    if (cands.length > 1) { return byPrima(cands); }
     return pols.length === 1 ? { pid: pols[0].pid, by: "only" } : { pid: "", by: "" };
   }
   /* Con qué se compara un documento de otra línea: el cliente del caso y la
@@ -3183,8 +3220,8 @@
     docConflicts: docConflicts, isOtherClient: isOtherClient, keepOtherClient: keepOtherClient, keepCaseFields: keepCaseFields, rereadEntry: rereadEntry,
     fileLine: fileLine, homeLine: homeLine, CASE_KEYS: CASE_KEYS, swapLine: swapLine, dropDocValues: dropDocValues, lineIdentity: lineIdentity,
     netSuffix: netSuffix, cobOf: cobOf, policyFilled: policyFilled, policyLabel: policyLabel, policyView: policyView, coverPolicy: coverPolicy,
-    dropDocCob: dropDocCob, pickPolicy: pickPolicy,
-    tablaAjena: tablaAjena,
+    dropDocCob: dropDocCob, pickPolicy: pickPolicy, coverPlain: coverPlain,
+    tablaAjena: tablaAjena, titularRows: titularRows,
     copyOrder: copyOrder, smsLink: smsLink, mailtoLink: mailtoLink, safeFileName: safeFileName,
     buildNote: buildNote, buildTask: buildTask, formatTask: formatTask, buildReport: buildReport,
     buildSms: buildSms, buildEmail: buildEmail, smsInfo: smsInfo, buildFileNames: buildFileNames, saveNames: saveNames, monthDocName: monthDocName, planUndo: planUndo, warnings: warnings, cambios: cambios,

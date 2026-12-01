@@ -105,6 +105,62 @@ test("coverPolicy: la aplicación de la segunda póliza marca a quienes asegura,
   assert.deepEqual(g.personas.map((p) => N.cobOf(p, 2, 1)), [true, false]);
 });
 
+test("titularRows: la tabla de otra póliza que asegura primero al cónyuge: la fila del titular es la del caso", () => {
+  const f = { nombres: "JUAN", apellidos: "PEREZ", personas: [{ titular: true, cobertura: true, orig: {} }] };
+  const before = f.personas.slice();
+  /* la visión: 1. Primary MARIA PEREZ, 2. Spouse JUAN PEREZ */
+  const rows = [{ nombre: "MARIA PEREZ", parentesco: "Primary", titular: true }, { nombre: "JUAN PEREZ", parentesco: "Spouse" }];
+  const rows2 = N.titularRows(f, rows);
+  assert.deepEqual(rows2.map((r) => !!r.titular), [false, true]);
+  /* son copias: la tabla del documento no cambia */
+  assert.deepEqual([rows[0].titular, "titular" in rows[1]], [true, false]);
+  N.mergeHousehold(f, rows2, 3, false, true);
+  N.coverPolicy(f, rows2, 2, before);
+  /* Juan no se agrega otra vez: es el titular */
+  assert.equal(f.personas.length, 2);
+  assert.deepEqual(f.personas.map((p) => !!p.titular), [true, false]);
+  assert.equal(f.personas[1].nombre, "MARIA PEREZ");
+  assert.deepEqual(f.personas.map((p) => N.cobOf(p, 2, 1)), [true, true]);
+  /* Maria entró por la visión: en la primera no */
+  assert.equal(f.personas[1].cobertura, false);
+  /* ninguna fila es la del caso: ninguna es el titular */
+  assert.deepEqual(N.titularRows({ nombres: "ANA", apellidos: "RUIZ" }, rows).map((r) => !!r.titular), [false, false]);
+  /* solo la primera que le cabe */
+  assert.deepEqual(N.titularRows(f, [{ nombre: "JUAN PEREZ" }, { nombre: "JUAN PEREZ" }]).map((r) => !!r.titular), [true, false]);
+});
+
+test("coverPlain: la aplicación de la primera póliza leída después de la de otra vuelve a cubrir en la primera a quien trajo la otra", () => {
+  const f = { nombres: "NICOLAS", apellidos: "SALINAS MORA", personas: [{ titular: true, cobertura: true, orig: {} }] };
+  /* «Ver texto»: primero la visión (póliza 2), que trae a Maria */
+  const vision = [{ nombre: "NICOLAS SALINAS MORA", titular: true }, { nombre: "MARIA SALINAS RIOS" }];
+  const before = f.personas.slice();
+  N.mergeHousehold(f, vision, 3, false, true);
+  N.coverPolicy(f, vision, 2, before);
+  const maria = f.personas[1];
+  assert.deepEqual([maria.cobertura, maria.orig.cobertura, maria.cobOff], [false, false, true]);
+  /* luego el dental (la primera), que también la asegura */
+  const dental = [{ nombre: "NICOLAS SALINAS MORA", titular: true }, { nombre: "MARIA SALINAS RIOS" }];
+  N.mergeHousehold(f, dental, 3, false, true);
+  N.coverPlain(f, dental);
+  assert.equal(f.personas.length, 2);
+  assert.deepEqual([maria.cobertura, maria.orig.cobertura, "cobOff" in maria], [true, true, false]);
+  assert.deepEqual(f.personas.map((p) => N.cobOf(p, 1, 1)), [true, true]);
+  assert.equal(N.cobOf(maria, 2, 1), true);
+  /* quien no tiene cobOff no se toca (con una sola póliza, nada cambia) */
+  const g = { personas: [{ titular: true, cobertura: true }, { nombre: "ANA RIOS", cobertura: false, orig: { cobertura: true } }] };
+  const antes = JSON.stringify(g);
+  N.coverPlain(g, [{ nombre: "ANA RIOS" }]);
+  assert.equal(JSON.stringify(g), antes);
+  /* quien trajo la otra y la primera no asegura sigue sin cobertura en ella */
+  const h = { personas: [{ titular: true, cobertura: true }, { nombre: "LUIS RIOS", cobertura: false, orig: { cobertura: false }, cobOff: true }] };
+  N.coverPlain(h, [{ nombre: "ANA RIOS" }]);
+  assert.deepEqual([h.personas[1].cobertura, h.personas[1].cobOff], [false, true]);
+  /* lo que el agente cambió a mano en la primera se queda */
+  const k = { personas: [{ titular: true, cobertura: true }, { nombre: "LUIS RIOS", cobertura: false, hand: { cobertura: true }, orig: { cobertura: false }, cobOff: true }] };
+  N.coverPlain(k, [{ nombre: "LUIS RIOS" }]);
+  assert.deepEqual([k.personas[1].cobertura, k.personas[1].orig.cobertura, "cobOff" in k.personas[1]], [false, true, false]);
+});
+
 test("dropDocCob: al quitar documentos, cada póliza suelta lo que marcaron y se queda lo del agente", () => {
   const ps = [{ titular: true, cob: { 2: { on: false, src: "doc" }, 3: { on: false, src: "hand" } } }, { nombre: "ANA", cob: { 2: { on: true, src: "doc" } } }];
   N.dropDocCob(ps);
@@ -169,6 +225,33 @@ test("pickPolicy: la primera aplicación llena la póliza vacía; una póliza es
   assert.deepEqual(N.pickPolicy([aMano], app({ compania: "CIGNA", producto: "Vision" }), { cur: 1 }), { pid: 1, by: "same" });
   /* una aplicación sin producto: la que se ve */
   assert.deepEqual(N.pickPolicy([h, pol(2, { compania: "ALLSTATE", plan: "A", producto: "Accident" })], app({ compania: "X" }), { cur: 2 }), { pid: 2, by: "same" });
+});
+
+test("pickPolicy: la primera aplicación llena la póliza vacía aunque el agente le haya elegido otro producto", () => {
+  /* el agente eligió Accident y la aplicación es de Hospital: la llena, no empieza otra */
+  const acc = pol(1, { producto: "Accident" });
+  assert.deepEqual(N.pickPolicy([acc], app({ compania: "GOLDEN RULE", producto: "Hospital" }), { cur: 1 }), { pid: 1, by: "empty" });
+  assert.deepEqual(N.pickPolicy([acc], app({ compania: "GOLDEN RULE" }), { cur: 1 }), { pid: 1, by: "empty" });
+  const h = pol(1, { compania: "GOLDEN RULE", plan: "Select 2000", poliza: "900345678", producto: "Hospital" });
+  /* entre varias vacías, la que se ve */
+  const a2 = pol(2, { producto: "Accident" }), v3 = pol(3, { producto: "Vision" });
+  assert.deepEqual(N.pickPolicy([h, a2, v3], app({ compania: "GOLDEN RULE", producto: "Short Term" }), { cur: 3 }), { pid: 3, by: "empty" });
+  /* una vacía sin producto elegido antes que una de otro producto */
+  assert.deepEqual(N.pickPolicy([h, a2, pol(3, { producto: "Dental" }, "")], app({ compania: "GOLDEN RULE", producto: "Short Term" }), { cur: 2 }), { pid: 3, by: "empty" });
+  /* la misma aplicación otra vez sigue yendo a la suya */
+  assert.deepEqual(N.pickPolicy([h, a2], app({ compania: "GOLDEN RULE", producto: "Hospital" }), { cur: 2 }), { pid: 1, by: "producto" });
+});
+
+test("pickPolicy: un número que tienen dos pólizas (el CustID de Golden Rule): la prima dice cuál; si no, no se sabe", () => {
+  const h = pol(1, { compania: "GOLDEN RULE", plan: "Select 2000", prima: "$59.66", poliza: "900345678", producto: "Hospital" });
+  const s = pol(2, { compania: "GOLDEN RULE", plan: "Plan 100 Max", prima: "$367.00", poliza: "900345678", producto: "Short Term" });
+  assert.deepEqual(N.pickPolicy([h, s], pay({ compania: "GOLDEN RULE", poliza: "900345678", pagoMonto: "$367.00" }), { cur: 1 }), { pid: 2, by: "prima" });
+  assert.deepEqual(N.pickPolicy([h, s], pay({ compania: "GOLDEN RULE", poliza: "900345678", pagoMonto: "$10.00" }), { cur: 1 }), { pid: "", by: "" });
+  assert.deepEqual(N.pickPolicy([h, s], pay({ compania: "GOLDEN RULE", poliza: "900345678" }), { cur: 1 }), { pid: "", by: "" });
+  /* con su producto, esa */
+  assert.deepEqual(N.pickPolicy([h, s], card({ compania: "GOLDEN RULE", poliza: "900345678", producto: "Short Term" }), { cur: 1 }), { pid: 2, by: "poliza" });
+  /* una aplicación con ese número: la que se ve, como antes */
+  assert.deepEqual(N.pickPolicy([h, s], app({ compania: "GOLDEN RULE", poliza: "900345678" }), { cur: 2 }), { pid: 2, by: "poliza" });
 });
 
 test("pickPolicy: un recibo o una tarjeta va a la póliza de su número, producto o compañía; nunca empieza una", () => {
@@ -281,6 +364,18 @@ test("varias pólizas: la nota de la cotización nombra cada producto y la fecha
   /* sin fecha en ninguna, no hay línea de fecha */
   const sinFecha = N.buildNote(varias(cot, [Object.assign({}, HOSP, { efectiva: "" }), Object.assign({}, ST, { efectiva: "" })]));
   assert.doesNotMatch(sinFecha, /Fecha efectiva/);
+});
+
+test("varias pólizas: la cotización de dos pólizas del mismo producto lo nombra una vez", () => {
+  const DENTAL2 = Object.assign({}, DENTAL, { compania: "HUMANA", plan: "Dental Basic", poliza: "H001111" });
+  const solo = Object.assign({}, CASO, { outcome: "cotizacion", personas: [{ titular: true, cobertura: true }] });
+  assert.match(N.buildNote(varias(solo, [DENTAL, DENTAL2])),
+    /^LI_12\/01\/2026: Se conversa con la cliente \(09:00\), desea cotizar seguro dental\.\nSe explica y da detalles de los planes cotizados:\n/);
+  /* las dos cubren a Maria: una vez, con ella */
+  const ambas = Object.assign({}, solo, { personas: [{ titular: true, cobertura: true }, { nombre: "MARIA DIAZ", cobertura: true, cob: { 2: { on: true, src: "doc" } } }] });
+  assert.match(N.buildNote(varias(ambas, [DENTAL, DENTAL2])), /desea cotizar seguro dental para la cliente y Maria\.\n/);
+  /* productos distintos: cada uno, como siempre */
+  assert.match(N.buildNote(varias(solo, [DENTAL, VISION])), /desea cotizar seguro dental y seguro de visión\.\n/);
 });
 
 test("varias pólizas: una línea del reporte por póliza, cada una con su +N", () => {
