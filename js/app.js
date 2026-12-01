@@ -3404,10 +3404,11 @@
     S.f.personas.forEach(function (p) { if (p.cob) { delete p.cob[pid]; } });
     S.files.forEach(function (f) { if (f.pid === pid) { delete f.pid; delete f.pidBy; } });
   }
-  /* una póliza sin nada escrito y sin documentos, que no se ve, sobra */
-  function dropBlankPolicies() {
+  /* una póliza sin nada escrito y sin documentos, que no se ve, sobra; y la
+     del documento que se quitó (gone), aunque se vea: se muestra otra */
+  function dropBlankPolicies(gone) {
     S.pol.orden.slice().forEach(function (pid) {
-      if (S.pol.orden.length < 2 || pid === S.pol.cur) { return; }
+      if (S.pol.orden.length < 2 || (pid === S.pol.cur && pid !== gone)) { return; }
       var rec = polRecord(pid);
       if ((rec && N.policyFilled(rec.f)) || S.files.some(function (f) { return f.pid === pid; })) { return; }
       deletePolicy(pid);
@@ -5314,9 +5315,10 @@
       if (!b) { return; }
       if (b.dataset.remove != null) {
         var gone = S.files[+b.dataset.remove];
+        var gonePid = gone.pid;
         removeFile(gone);
         /* la póliza que quedó vacía y sin documentos sobra */
-        dropBlankPolicies();
+        dropBlankPolicies(gonePid);
         afterFilesChanged();
         /* el de otro cliente no pasó a ser el caso: se dice qué hacer si sí lo es */
         var otros = U.collapse(S.f.nombres) && U.collapse(S.f.apellidos) ? [] :
