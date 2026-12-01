@@ -651,6 +651,12 @@ const OC_DOCS = {
   "OC My Plans & Programs Oscar Network": { type: "oc_plans", net: "plans", fields: { titularPlan: "MARISOL ANDREA VIDAL CRUZ",
     plan: "Silver Core Plan CSR 200", planId: "21525FL0010012", prima: "$130.40", appId: "4412345693", miembros: "MARISOL ANDREA VIDAL CRUZ\nTOMAS REY",
     nombres: "MARISOL ANDREA", apellidos: "VIDAL CRUZ", efectiva: "01/01/2027", estado: "Initial enrollment", compania: carrierOf("oc", "Oscar"), anio: "2027" } },
+  /* arriba dice un apellido ("Ruiz     Menu"), no el nombre de pila de ningún
+     miembro: la página no dice quién es el titular ni le pone nombre al caso
+     (la app ve si el titular del caso es uno de los miembros) */
+  "OC My Plans & Programs Surname Header": { type: "oc_plans", net: "plans", fields: { titularCuenta: "RUIZ",
+    plan: "Elite Bronze", planId: "49004FL0010099", telCompania: "(877) 687-1169", prima: "$50.10", appId: "4412345701", miembros: "PAOLA SOTO LARA\nHECTOR RUIZ MENA\nLUCIA MARIA RUIZ SOTO",
+    efectiva: "01/01/2027", estado: "Initial enrollment", compania: carrierOf("oc", "Ambetter"), anio: "2027" } },
   /* la guía que viene detrás de la carta habla de documentos: nadie los pidió */
   "OC Eligibility Notice": { type: "oc_elig", net: "eligibility", fields: {
     appId: "4412345678", anio: "2027", nombres: "LAURA", apellidos: "RAMOS", ingreso: "$31,200.00", fechaElig: "11/04/2026" } },
