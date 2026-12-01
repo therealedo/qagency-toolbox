@@ -162,6 +162,24 @@
     return c;
   }
 
+  /* Un nombre del hogar de un App Summary (debajo de "Name" y en las listas
+     de quién pide cobertura) puede pasar de cinco palabras cuando las de más
+     son "de", "la", "del", "los"…: "Valeria De La Paz Ruiz Soto", hasta ocho
+     en total. Solo ahí: en otros documentos una frase así suele ser un rótulo
+     ("Código de la agencia de ventas") o una instrucción. */
+  var NAME_WORD = /^[A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-.]+$/;
+  var NAME_PARTICLE = /^(de|del|la|las|los|da|das|dos|di|van|von|der)$/i;
+  function vHouseholdName(t) {
+    var c = vName(t);
+    if (c) { return c; }
+    c = firstCell(t).replace(/[,.;:]+$/, "");
+    if (c.length < 3 || c.length > 60 || /[\d$@\/]/.test(c) || NAME_JUNK.test(c)) { return ""; }
+    var w = c.split(/\s+/);
+    if (w.length > 8 || !w.every(function (x) { return NAME_WORD.test(x); })) { return ""; }
+    var core = w.filter(function (x) { return !NAME_PARTICLE.test(x); }).length;
+    return core >= 2 && core <= 5 ? c : "";
+  }
+
   function vFullName(t) {
     var c = vName(t);
     return c && c.split(/\s+/).length >= 2 ? c : "";
@@ -1394,18 +1412,24 @@
     var starts = [];
     doc.lines.forEach(function (l, i) { if (NAME_LABEL.test(l)) { starts.push(i); } });
     var titFirst = U.stripAccents(f.nombres || "").split(" ")[0];
+    var applying = coverageList(doc, APPLYING), notApplying = coverageList(doc, NOT_APPLYING);
+    var listed = applying.concat(notApplying);
     var people = starts.map(function (s, k) {
       var end = k + 1 < starts.length ? starts[k + 1] - 1 : doc.lines.length;
       var lines = doc.lines.slice(s, end);
       var sec = makeDoc(lines.join("\n"));
       /* la primera línea con texto después de "Name": un salto de página
          puede dejar una línea en blanco en medio */
-      var name = after(sec, [NAME_LABEL], vName, 1);
+      var name = after(sec, [NAME_LABEL], vHouseholdName, 1);
+      /* el OCR puede leer mal el nombre debajo de "Name" ("Valcria De La
+         Paz Ruiz Sato"): si no está en las listas de quién pide cobertura y
+         el título de la sección (la línea de arriba) sí, vale el del título */
+      var head = s > 0 ? vHouseholdName(cleanLead(doc.lines[s - 1])) : "";
+      if (head && listed.indexOf(personKey(name)) < 0 && listed.indexOf(personKey(head)) >= 0) { name = head; }
       var dob = after(sec, [/\bDate\s*of\s*birth\b/i, /Fecha\s*de\s*nacimiento/i], vBirth, 1);
       return { name: name, first: U.stripAccents(name.split(" ")[0]), rel: relations(lines), estatus: usStatus(sec), ingreso: annualIncome(sec), dob: dob,
                sex: after(sec, [SEX_LABEL], vSex, 1), dependiente: after(sec, [TAX_FILING], vTaxFiling, 1) };
     });
-    var applying = coverageList(doc, APPLYING), notApplying = coverageList(doc, NOT_APPLYING);
     var t = 0;
     for (var i = 0; i < people.length; i++) { if (titFirst && people[i].first.toUpperCase() === titFirst.toUpperCase()) { t = i; break; } }
     var tit = people[t];
@@ -1480,7 +1504,7 @@
         var l = doc.lines[j].trim();
         if (/^(Edit|Editar)$/i.test(l) || !l) { continue; }
         if (APPLYING.test(l) || NOT_APPLYING.test(l) || /^\s*(Name|Nombre)\s*$/i.test(doc.lines[j + 1] || "")) { break; }
-        var name = vName(cleanLead(l));
+        var name = vHouseholdName(cleanLead(l));
         if (!name) { break; }
         out.push(personKey(name));
       }

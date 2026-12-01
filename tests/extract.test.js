@@ -1276,6 +1276,43 @@ test("App Summary: quien no pide cobertura queda sin cobertura, y quién declara
   assert.match(note, /Solicitan cobertura: 1 \(Kara\)\./);
 });
 
+/* Un nombre de seis palabras con "De La" ("Valeria De La Paz Ruiz Soto"):
+   "de", "la", "del", "los"… no cuentan para el límite de cinco palabras. Sin
+   eso la hija que no pide cobertura no salía en el hogar. */
+test("App Summary: un nombre largo con De La es una persona del hogar, y no pide cobertura", () => {
+  const r = X.extract(fixture("OC App Summary Long Name"), "document.pdf", "oc");
+  assert.deepEqual(r.fields.personas.map((p) => [p.nombre, p.parentesco || "", p.cobertura, p.dependiente]), [
+    ["HECTOR RUIZ MENA", "", true, false],
+    ["LUCIA MARIA RUIZ SOTO", "Hijo/a", true, true],
+    ["PAOLA SOTO LARA", "Cónyuge", true, false],
+    ["VALERIA DE LA PAZ RUIZ SOTO", "Hijo/a", false, true]
+  ]);
+  assert.equal(r.fields.personas[3].dob, "01/17/2009");
+  const N = require("../js/notes.js");
+  const f = { nombres: r.fields.nombres, apellidos: r.fields.apellidos, personas: [{ titular: true, taxes: true, cobertura: true }], quitados: [] };
+  N.mergeHousehold(f, r.fields.personas);
+  assert.deepEqual(f.personas.map((p) => [p.titular ? "TITULAR" : p.nombre, p.taxes, p.cobertura]), [
+    ["TITULAR", true, true], ["LUCIA MARIA RUIZ SOTO", true, true], ["PAOLA SOTO LARA", true, true], ["VALERIA DE LA PAZ RUIZ SOTO", true, false]
+  ]);
+  /* seis palabras que no son "de", "la"… siguen sin ser un nombre */
+  const six = X.extract(fixture("OC App Summary Long Name").split("Valeria De La Paz Ruiz Soto").join("Valeria Rosa Paz Ana Ruiz Soto"), "document.pdf", "oc");
+  assert.deepEqual(six.fields.personas.map((p) => p.nombre), ["HECTOR RUIZ MENA", "LUCIA MARIA RUIZ SOTO", "PAOLA SOTO LARA"]);
+});
+
+/* Escaneo: el OCR lee mal el nombre debajo de "Name", pero el título de la
+   sección y la lista "Not applying for health coverage" lo traen bien. Vale
+   el del título, y con él se sabe que no pide cobertura. */
+test("App Summary por OCR: el nombre mal leído debajo de Name se toma del título de la sección", () => {
+  const page = fixture("OC App Summary Long Name");
+  const ocr = page.replace(/(Name {2,}Edit\n)Valeria De La Paz Ruiz Soto/, "$1Valcria De La Paz Ruiz Sato");
+  assert.notEqual(ocr, page);
+  const ps = X.extract(ocr, "document.pdf", "oc").fields.personas;
+  assert.deepEqual(ps.map((p) => [p.nombre, p.cobertura, p.dependiente]).slice(3), [["VALERIA DE LA PAZ RUIZ SOTO", false, true]]);
+  /* un título que no está en las listas no reemplaza el nombre */
+  const other = ocr.replace(/^Valeria De La Paz Ruiz Soto\n(Name)/m, "Valeria Paz\n$1");
+  assert.equal(X.extract(other, "document.pdf", "oc").fields.personas[3].nombre, "VALCRIA DE LA PAZ RUIZ SATO");
+});
+
 /* App Summary de 2024: el agente sale como "Certified application counselor",
    con el nombre y el NPN debajo, sin rótulos. */
 test("App Summary 2024: el agente y su NPN bajo Certified application counselor", () => {
