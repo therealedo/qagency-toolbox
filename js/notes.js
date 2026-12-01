@@ -452,8 +452,11 @@
   /* quien da el nombre a los archivos en lugar del titular que no aplica:
      su cónyuge, o quien tiene el código Q del único grupo (unSoloGrupo) */
   function quienNombra(d) {
-    var uno = unSoloGrupo(d);
-    return spouseInstead(d) || (uno ? uno.lead : null);
+    var uno = unSoloGrupo(d), sp = spouseInstead(d);
+    /* los que aplican en varios grupos (el cónyuge en uno, un hijo en otro):
+       los archivos van con el titular; el SMS sigue saludando al cónyuge */
+    if (sp && gruposOf(d).length) { sp = null; }
+    return sp || (uno ? uno.lead : null);
   }
   /* a nombre de quién van los archivos */
   function docName(d) {
@@ -720,17 +723,27 @@
      en un solo grupo de cobertura: el padre, la madre o los dos, o una sola
      persona. Es un +N: una línea del reporte y los archivos a nombre de
      quien tiene el código Q; mientras nadie lo tiene, del primero, y la
-     casilla sale para todos (opciones). Los hermanos nunca comparten grupo:
-     varios sin un padre siguen con una línea cada uno. Con varios grupos,
-     los archivos siguen con el titular. */
+     casilla sale para todos (opciones). Un solo grupo es lo que muestra My
+     Plans & Programs (un plan); sin él, una sola persona o un grupo con un
+     padre: los hermanos nunca comparten grupo, así que varios sin un padre
+     siguen con una línea cada uno. Con varios grupos, los archivos siguen
+     con el titular. */
   function unSoloGrupo(d) {
     if (!soloHijos(d)) { return null; }
     var cov = conCobertura(d);
     var raw = (Array.isArray(d.grupos) ? d.grupos : []).filter(function (g) { return g && (g.miembros || []).length; });
     if (!cov.length || raw.length > 1) { return null; }
-    if (cov.length > 1 && !cov.some(function (p) { return p.parentesco === "Padre/Madre"; })) { return null; }
-    var con = cov.filter(function (p) { return codigoDe(p); });
-    return { lead: con[0] || cov[0], miembros: cov, opciones: con.length ? con : cov };
+    if (!raw.length && cov.length > 1 && !cov.some(function (p) { return p.parentesco === "Padre/Madre"; })) { return null; }
+    var c = cabeza(cov);
+    return { lead: c.lead, miembros: cov, opciones: c.opciones };
+  }
+  /* Quién lleva la línea de un grupo de varios: quien tiene un código Q de
+     verdad; si no, quien tiene New o Sin Code; si no, el primero. opciones:
+     de quiénes se ve la casilla (los que tienen algo escrito, o todos). */
+  function cabeza(list) {
+    var real = list.filter(function (p) { return /^Q/.test(codigoDe(p)); });
+    var con = list.filter(function (p) { return codigoDe(p); });
+    return { lead: real[0] || con[0] || list[0], opciones: con.length ? con : list };
   }
 
   /* Una línea del reporte por grupo de cobertura: la del grupo del titular a
@@ -738,7 +751,9 @@
      de ese grupo. Sin grupos, una línea; si el titular de la cuenta no aplica
      (o, en la cancelación, no está en el plan), a nombre de quien tiene la
      póliza (el cónyuge, o el primero). Con los hijos solos, una línea por
-     cada uno. quien: la persona del hogar de la línea, si se sabe. */
+     grupo a nombre de su miembro; si el grupo es de varios (los padres), a
+     nombre de quien tiene el código Q (cabeza), con +N y sus miembros.
+     quien: la persona del hogar de la línea, si se sabe. */
   function reportPeople(d) {
     var gs = reportGroups(d), t = titularOf(d), ps = personas(d), hijos = soloHijos(d);
     /* la persona de ahora: la del reparto guardado puede traer otro código */
@@ -746,7 +761,7 @@
     if (gs.length && hijos) {
       var vistos = {};
       return [].concat.apply([], gs.map(function (g) {
-        return (esCancelacion(d) ? cancelados(d, g) : g.miembros).map(function (m) {
+        var es = (esCancelacion(d) ? cancelados(d, g) : g.miembros).map(function (m) {
           var quien = ahora(personaMiembro(d, m)), igual = quien ? null : escritosIgual(d, m);
           /* My Plans escribe igual a varios: a cada uno el suyo, en orden */
           if (igual) {
@@ -757,6 +772,11 @@
           return { name: personZoho(d, quien ? quien.name : nombreMiembro(d, m), quien), delta: "", compania: g.compania,
                    quien: quien, first: quien ? quien.first : first(m), full: quien ? quien.name : m, propio: true, porOrden: !!igual };
         });
+        if (es.length < 2) { return es; }
+        /* varios en un grupo (los padres): una línea +N, como un solo grupo */
+        var c = cabeza(es.filter(function (e) { return e.quien; }).map(function (e) { return e.quien; }));
+        var top = es.filter(function (e) { return c.lead && e.quien === c.lead; })[0] || es[0];
+        return [Object.assign({}, top, { delta: "+" + (es.length - 1), opciones: c.opciones, miembros: es })];
       }));
     }
     if (gs.length) {
@@ -777,7 +797,7 @@
     if (uno) {
       var p = uno.lead;
       return [{ name: personZoho(d, p.name, p), delta: memberDelta(d), quien: p, first: p.first, full: p.name, propio: true,
-                opciones: uno.opciones }];
+                opciones: uno.opciones, miembros: uno.miembros.map(function (x) { return { quien: x, first: x.first, full: x.name }; }) }];
     }
     if (hijos && conCobertura(d).length) {
       return conCobertura(d).map(function (p) {
@@ -812,10 +832,18 @@
       var code = suyo || (r.propio && d.codigoTipo !== "New" && d.codigoTipo !== "Sin Code" ? "QXXXX" : reportCode(d));
       /* opciones: las personas cuya casilla del código Q se ve para esta línea */
       var opciones = r.opciones || (q ? [q] : []);
+      /* los miembros de la línea: quien la lleva con su código, los demás con el suyo */
+      var miembros = (r.miembros || [r]).map(function (m, i) {
+        var lleva = m.quien ? !!q && m.quien.idx === q.idx : (m === r || (!q && i === 0));
+        return { full: m.full, first: m.first, code: lleva ? code : (m.quien ? codigoDe(m.quien) : "") };
+      });
       return { code: code, name: r.name, delta: r.delta, compania: r.compania,
                idx: q ? q.idx : -1, first: r.first, full: r.full, propio: !!r.propio, porOrden: !!r.porOrden,
                opciones: opciones.map(function (p) { return p.idx; }),
-               nombresOpciones: opciones.map(function (p) { return p.first; }) };
+               nombresOpciones: opciones.map(function (p) { return p.first; }),
+               /* mientras no se sabe quién la lleva, el reporte se busca también por los demás */
+               otros: opciones.filter(function (p) { return !q || p.idx !== q.idx; }).map(function (p) { return personZoho(d, p.name, p); }),
+               miembros: miembros };
     });
   }
 
@@ -981,12 +1009,10 @@
     if (!hijos.length) { return false; }
     var titular = U.titleCase(val(d.nombres) + " " + val(d.apellidos));
     if (titular) { raw("Titular de la cuenta: " + titular + " (sin cobertura)."); }
-    /* un solo grupo: una línea, pero se nombra a todos los del grupo */
-    var uno = unSoloGrupo(d);
-    var miembros = uno ? uno.miembros.map(function (p) {
-      var c = p === uno.lead ? hijos[0].code : codigoDe(p);
-      return U.titleCase(p.name) + (c ? " " + c : "");
-    }) : hijos.map(function (r) { return U.titleCase(r.full) + " " + r.code; });
+    /* un grupo de varios es una línea, pero se nombra a todos sus miembros */
+    var miembros = [].concat.apply([], hijos.map(function (r) {
+      return r.miembros.map(function (m) { return U.titleCase(m.full) + (m.code ? " " + m.code : ""); });
+    }));
     raw((esCancelacion(d) ? "Miembros en la cancelación: " : "Miembros con cobertura: ") + miembros.length + " (" +
         miembros.join(", ") + ").");
     return true;
@@ -2228,10 +2254,13 @@
     /* un solo grupo: los archivos ya van a nombre de uno de ellos, como un +N */
     if (unSoloGrupo(d)) { return ""; }
     var hijos = reportLines(d).filter(function (r) { return r.propio; });
-    if (hijos.length) { return hijos.map(function (r) { return "_" + U.stripAccents(r.first); }).join(""); }
+    if (hijos.length) {
+      return [].concat.apply([], hijos.map(function (r) { return r.miembros; }))
+        .map(function (m) { return "_" + U.stripAccents(m.first); }).join("");
+    }
     var gs = gruposOf(d);
     if (!gs.length) { return ""; }
-    var sp = spouseInstead(d);
+    var sp = quienNombra(d);
     var key = function (s) { return words(s).join(" "); };
     var estado = function (m) {
       if (!sp) { return titularDe(d, m); }

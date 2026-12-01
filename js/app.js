@@ -4086,8 +4086,10 @@
       var q = U.collapse(S.f.codigoQ).replace(/^Q/i, "");
       lineas = lineas.concat([{ code: S.f.codigoTipo === "Q" && q ? "Q" + q : "", name: N.zohoName(S.f) }]);
     }
+    /* un grupo cuya línea aún no se sabe quién lleva: también por los demás */
+    var otros = [].concat.apply([], lineas.map(function (r) { return (r.otros || []).map(function (n) { return { code: "", name: n }; }); }));
     return lineas.map(function (r) { return { code: /^Q(?!XXXX)./.test(r.code) ? r.code : "", name: r.name }; })
-      .filter(function (x) { return x.code || x.name; });
+      .concat(otros).filter(function (x) { return x.code || x.name; });
   }
   /* las filas de todas las búsquedas, sin repetir */
   function caseRows(queries) {
