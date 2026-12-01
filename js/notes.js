@@ -1480,6 +1480,23 @@
     return added;
   }
 
+  /* El titular del caso es uno de los miembros de un plan de My Plans &
+     Programs aunque el nombre de arriba de la página (cuenta) no sea el de
+     pila de ninguno: puede ser un apellido de la familia ("Ruiz     Menu").
+     Solo con el nombre completo del titular escrito igual que el miembro
+     (como lo trae el App Summary o la carta de elegibilidad), y si el nombre
+     de arriba no empieza como el del titular: entonces es su nombre de pila
+     y el miembro es un hijo que se llama casi igual ("Jose Miguel" con Jose
+     Perez). Si otra persona del hogar se llama igual, no se sabe quién es. */
+  function titularEnLista(f, names, cuenta) {
+    var list = f.personas || [], tit = list.filter(function (p) { return p.titular; })[0];
+    var name = tit ? words(personaLabel(f, tit)) : [], head = words(cuenta);
+    if (name.length < 2 || (head.length && head[0] === name[0])) { return false; }
+    var key = name.join(" ");
+    if (list.some(function (p) { return !p.titular && words(p.nombre).join(" ") === key; })) { return false; }
+    return (names || []).some(function (n) { return words(n).join(" ") === key; });
+  }
+
   /* Personas del hogar de un documento (App Summary, el ingreso y DOB del
      titular de otros): cada una recibe lo que el documento dice de ella
      (parentesco, estatus, ingreso anual, DOB); quien falta se agrega, salvo
@@ -2860,7 +2877,7 @@
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
     personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, docKey: docKey,
-    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
+    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, titularEnLista: titularEnLista, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
     sobMatches: sobMatches, sobPick: sobPick, sobIdsIn: sobIdsIn,

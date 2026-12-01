@@ -651,6 +651,12 @@ const OC_DOCS = {
   "OC My Plans & Programs Oscar Network": { type: "oc_plans", net: "plans", fields: { titularPlan: "MARISOL ANDREA VIDAL CRUZ",
     plan: "Silver Core Plan CSR 200", planId: "21525FL0010012", prima: "$130.40", appId: "4412345693", miembros: "MARISOL ANDREA VIDAL CRUZ\nTOMAS REY",
     nombres: "MARISOL ANDREA", apellidos: "VIDAL CRUZ", efectiva: "01/01/2027", estado: "Initial enrollment", compania: carrierOf("oc", "Oscar"), anio: "2027" } },
+  /* arriba dice un apellido ("Ruiz     Menu"), no el nombre de pila de ningún
+     miembro: la página no dice quién es el titular ni le pone nombre al caso
+     (la app ve si el titular del caso es uno de los miembros) */
+  "OC My Plans & Programs Surname Header": { type: "oc_plans", net: "plans", fields: { titularCuenta: "RUIZ",
+    plan: "Elite Bronze", planId: "49004FL0010099", telCompania: "(877) 687-1169", prima: "$50.10", appId: "4412345701", miembros: "PAOLA SOTO LARA\nHECTOR RUIZ MENA\nLUCIA MARIA RUIZ SOTO",
+    efectiva: "01/01/2027", estado: "Initial enrollment", compania: carrierOf("oc", "Ambetter"), anio: "2027" } },
   /* la guía que viene detrás de la carta habla de documentos: nadie los pidió */
   "OC Eligibility Notice": { type: "oc_elig", net: "eligibility", fields: {
     appId: "4412345678", anio: "2027", nombres: "LAURA", apellidos: "RAMOS", ingreso: "$31,200.00", fechaElig: "11/04/2026" } },
@@ -1274,6 +1280,43 @@ test("App Summary: quien no pide cobertura queda sin cobertura, y quién declara
   assert.equal(N.ingresoHogar(Object.assign({ line: "oc", anio: "2026" }, f)), 21200.04);
   const note = N.buildNote(Object.assign({ line: "oc", outcome: "pendiente", fecha: "01/16/2026", ini: "LI", hora: "09:00", canal: "Call", planes: [], net: {} }, f));
   assert.match(note, /Solicitan cobertura: 1 \(Kara\)\./);
+});
+
+/* Un nombre de seis palabras con "De La" ("Valeria De La Paz Ruiz Soto"):
+   "de", "la", "del", "los"… no cuentan para el límite de cinco palabras. Sin
+   eso la hija que no pide cobertura no salía en el hogar. */
+test("App Summary: un nombre largo con De La es una persona del hogar, y no pide cobertura", () => {
+  const r = X.extract(fixture("OC App Summary Long Name"), "document.pdf", "oc");
+  assert.deepEqual(r.fields.personas.map((p) => [p.nombre, p.parentesco || "", p.cobertura, p.dependiente]), [
+    ["HECTOR RUIZ MENA", "", true, false],
+    ["LUCIA MARIA RUIZ SOTO", "Hijo/a", true, true],
+    ["PAOLA SOTO LARA", "Cónyuge", true, false],
+    ["VALERIA DE LA PAZ RUIZ SOTO", "Hijo/a", false, true]
+  ]);
+  assert.equal(r.fields.personas[3].dob, "01/17/2009");
+  const N = require("../js/notes.js");
+  const f = { nombres: r.fields.nombres, apellidos: r.fields.apellidos, personas: [{ titular: true, taxes: true, cobertura: true }], quitados: [] };
+  N.mergeHousehold(f, r.fields.personas);
+  assert.deepEqual(f.personas.map((p) => [p.titular ? "TITULAR" : p.nombre, p.taxes, p.cobertura]), [
+    ["TITULAR", true, true], ["LUCIA MARIA RUIZ SOTO", true, true], ["PAOLA SOTO LARA", true, true], ["VALERIA DE LA PAZ RUIZ SOTO", true, false]
+  ]);
+  /* seis palabras que no son "de", "la"… siguen sin ser un nombre */
+  const six = X.extract(fixture("OC App Summary Long Name").split("Valeria De La Paz Ruiz Soto").join("Valeria Rosa Paz Ana Ruiz Soto"), "document.pdf", "oc");
+  assert.deepEqual(six.fields.personas.map((p) => p.nombre), ["HECTOR RUIZ MENA", "LUCIA MARIA RUIZ SOTO", "PAOLA SOTO LARA"]);
+});
+
+/* Escaneo: el OCR lee mal el nombre debajo de "Name", pero el título de la
+   sección y la lista "Not applying for health coverage" lo traen bien. Vale
+   el del título, y con él se sabe que no pide cobertura. */
+test("App Summary por OCR: el nombre mal leído debajo de Name se toma del título de la sección", () => {
+  const page = fixture("OC App Summary Long Name");
+  const ocr = page.replace(/(Name {2,}Edit\n)Valeria De La Paz Ruiz Soto/, "$1Valcria De La Paz Ruiz Sato");
+  assert.notEqual(ocr, page);
+  const ps = X.extract(ocr, "document.pdf", "oc").fields.personas;
+  assert.deepEqual(ps.map((p) => [p.nombre, p.cobertura, p.dependiente]).slice(3), [["VALERIA DE LA PAZ RUIZ SOTO", false, true]]);
+  /* un título que no está en las listas no reemplaza el nombre */
+  const other = ocr.replace(/^Valeria De La Paz Ruiz Soto\n(Name)/m, "Valeria Paz\n$1");
+  assert.equal(X.extract(other, "document.pdf", "oc").fields.personas[3].nombre, "VALCRIA DE LA PAZ RUIZ SATO");
 });
 
 /* App Summary de 2024: el agente sale como "Certified application counselor",

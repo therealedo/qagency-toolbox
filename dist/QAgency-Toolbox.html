@@ -1923,7 +1923,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 (function (root) {
   "use strict";
 
-  var VERSION = "1.33.19";
+  var VERSION = "1.33.20";
   /* De aquí la herramienta instalada lee el número de la última versión (y
      nada más). La política de seguridad de index.html solo permite esta
      dirección, y el actualizador de Windows usa el mismo repositorio. */
@@ -4306,6 +4306,23 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     return added;
   }
 
+  /* El titular del caso es uno de los miembros de un plan de My Plans &
+     Programs aunque el nombre de arriba de la página (cuenta) no sea el de
+     pila de ninguno: puede ser un apellido de la familia ("Ruiz     Menu").
+     Solo con el nombre completo del titular escrito igual que el miembro
+     (como lo trae el App Summary o la carta de elegibilidad), y si el nombre
+     de arriba no empieza como el del titular: entonces es su nombre de pila
+     y el miembro es un hijo que se llama casi igual ("Jose Miguel" con Jose
+     Perez). Si otra persona del hogar se llama igual, no se sabe quién es. */
+  function titularEnLista(f, names, cuenta) {
+    var list = f.personas || [], tit = list.filter(function (p) { return p.titular; })[0];
+    var name = tit ? words(personaLabel(f, tit)) : [], head = words(cuenta);
+    if (name.length < 2 || (head.length && head[0] === name[0])) { return false; }
+    var key = name.join(" ");
+    if (list.some(function (p) { return !p.titular && words(p.nombre).join(" ") === key; })) { return false; }
+    return (names || []).some(function (n) { return words(n).join(" ") === key; });
+  }
+
   /* Personas del hogar de un documento (App Summary, el ingreso y DOB del
      titular de otros): cada una recibe lo que el documento dice de ella
      (parentesco, estatus, ingreso anual, DOB); quien falta se agrega, salvo
@@ -5686,7 +5703,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
     personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, docKey: docKey,
-    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
+    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, titularEnLista: titularEnLista, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
     sobMatches: sobMatches, sobPick: sobPick, sobIdsIn: sobIdsIn,
@@ -7188,6 +7205,24 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     return c;
   }
 
+  /* Un nombre del hogar de un App Summary (debajo de "Name" y en las listas
+     de quién pide cobertura) puede pasar de cinco palabras cuando las de más
+     son "de", "la", "del", "los"…: "Valeria De La Paz Ruiz Soto", hasta ocho
+     en total. Solo ahí: en otros documentos una frase así suele ser un rótulo
+     ("Código de la agencia de ventas") o una instrucción. */
+  var NAME_WORD = /^[A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-.]+$/;
+  var NAME_PARTICLE = /^(de|del|la|las|los|da|das|dos|di|van|von|der)$/i;
+  function vHouseholdName(t) {
+    var c = vName(t);
+    if (c) { return c; }
+    c = firstCell(t).replace(/[,.;:]+$/, "");
+    if (c.length < 3 || c.length > 60 || /[\d$@\/]/.test(c) || NAME_JUNK.test(c)) { return ""; }
+    var w = c.split(/\s+/);
+    if (w.length > 8 || !w.every(function (x) { return NAME_WORD.test(x); })) { return ""; }
+    var core = w.filter(function (x) { return !NAME_PARTICLE.test(x); }).length;
+    return core >= 2 && core <= 5 ? c : "";
+  }
+
   function vFullName(t) {
     var c = vName(t);
     return c && c.split(/\s+/).length >= 2 ? c : "";
@@ -8420,18 +8455,24 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
     var starts = [];
     doc.lines.forEach(function (l, i) { if (NAME_LABEL.test(l)) { starts.push(i); } });
     var titFirst = U.stripAccents(f.nombres || "").split(" ")[0];
+    var applying = coverageList(doc, APPLYING), notApplying = coverageList(doc, NOT_APPLYING);
+    var listed = applying.concat(notApplying);
     var people = starts.map(function (s, k) {
       var end = k + 1 < starts.length ? starts[k + 1] - 1 : doc.lines.length;
       var lines = doc.lines.slice(s, end);
       var sec = makeDoc(lines.join("\n"));
       /* la primera línea con texto después de "Name": un salto de página
          puede dejar una línea en blanco en medio */
-      var name = after(sec, [NAME_LABEL], vName, 1);
+      var name = after(sec, [NAME_LABEL], vHouseholdName, 1);
+      /* el OCR puede leer mal el nombre debajo de "Name" ("Valcria De La
+         Paz Ruiz Sato"): si no está en las listas de quién pide cobertura y
+         el título de la sección (la línea de arriba) sí, vale el del título */
+      var head = s > 0 ? vHouseholdName(cleanLead(doc.lines[s - 1])) : "";
+      if (head && listed.indexOf(personKey(name)) < 0 && listed.indexOf(personKey(head)) >= 0) { name = head; }
       var dob = after(sec, [/\bDate\s*of\s*birth\b/i, /Fecha\s*de\s*nacimiento/i], vBirth, 1);
       return { name: name, first: U.stripAccents(name.split(" ")[0]), rel: relations(lines), estatus: usStatus(sec), ingreso: annualIncome(sec), dob: dob,
                sex: after(sec, [SEX_LABEL], vSex, 1), dependiente: after(sec, [TAX_FILING], vTaxFiling, 1) };
     });
-    var applying = coverageList(doc, APPLYING), notApplying = coverageList(doc, NOT_APPLYING);
     var t = 0;
     for (var i = 0; i < people.length; i++) { if (titFirst && people[i].first.toUpperCase() === titFirst.toUpperCase()) { t = i; break; } }
     var tit = people[t];
@@ -8506,7 +8547,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
         var l = doc.lines[j].trim();
         if (/^(Edit|Editar)$/i.test(l) || !l) { continue; }
         if (APPLYING.test(l) || NOT_APPLYING.test(l) || /^\s*(Name|Nombre)\s*$/i.test(doc.lines[j + 1] || "")) { break; }
-        var name = vName(cleanLead(l));
+        var name = vHouseholdName(cleanLead(l));
         if (!name) { break; }
         out.push(personKey(name));
       }
@@ -14038,7 +14079,11 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
        nombre completo (cualquiera lo reemplaza) */
     /* la página de una terminación solo trae los nombres de pila */
     if (special.nombreCuenta && S.line === "oc" && !U.collapse(S.f.nombres)) { S.f.nombres = special.nombreCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
-    var fuera = !!special.titularCuenta && S.line === "oc";
+    /* el nombre de arriba puede no ser el de pila del titular ("Ruiz
+       Menu", un apellido): si el titular del caso es uno de los miembros
+       (titularEnLista), está en el plan */
+    var miembros = special.miembros ? U.parseList(special.miembros) : [];
+    var fuera = !!special.titularCuenta && S.line === "oc" && !N.titularEnLista(S.f, miembros, special.titularCuenta);
     if (fuera) {
       if (!U.collapse(S.f.nombres)) { S.f.nombres = special.titularCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
       applied += N.mergeHousehold(S.f, [{ titular: true, cobertura: false }], rank);
@@ -14046,7 +14091,7 @@ window.QA_FORMS["soa-en"] = "JVBERi0xLjcKJYGBgYEKCjIgMCBvYmoKPDwKL0ZpbHRlciAvRmx
     /* el titular como lo escribe My Plans & Programs: así se lo reconoce
        aunque sus apellidos no sean los de Zoho */
     if (special.titularPlan && S.line === "oc") { S.f.titularPlan = special.titularPlan; }
-    if (special.miembros && S.line !== "mc") { applied += N.mergeMembers(S.f, U.parseList(special.miembros), fuera); }
+    if (special.miembros && S.line !== "mc") { applied += N.mergeMembers(S.f, miembros, fuera); }
     if (special.grupos && S.line === "oc") {
       S.f.grupos = special.grupos.map(function (g) { return Object.assign({}, g, { miembros: (g.miembros || []).slice() }); });
       applied++;

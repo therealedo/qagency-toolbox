@@ -3638,7 +3638,11 @@
        nombre completo (cualquiera lo reemplaza) */
     /* la página de una terminación solo trae los nombres de pila */
     if (special.nombreCuenta && S.line === "oc" && !U.collapse(S.f.nombres)) { S.f.nombres = special.nombreCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
-    var fuera = !!special.titularCuenta && S.line === "oc";
+    /* el nombre de arriba puede no ser el de pila del titular ("Ruiz
+       Menu", un apellido): si el titular del caso es uno de los miembros
+       (titularEnLista), está en el plan */
+    var miembros = special.miembros ? U.parseList(special.miembros) : [];
+    var fuera = !!special.titularCuenta && S.line === "oc" && !N.titularEnLista(S.f, miembros, special.titularCuenta);
     if (fuera) {
       if (!U.collapse(S.f.nombres)) { S.f.nombres = special.titularCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
       applied += N.mergeHousehold(S.f, [{ titular: true, cobertura: false }], rank);
@@ -3646,7 +3650,7 @@
     /* el titular como lo escribe My Plans & Programs: así se lo reconoce
        aunque sus apellidos no sean los de Zoho */
     if (special.titularPlan && S.line === "oc") { S.f.titularPlan = special.titularPlan; }
-    if (special.miembros && S.line !== "mc") { applied += N.mergeMembers(S.f, U.parseList(special.miembros), fuera); }
+    if (special.miembros && S.line !== "mc") { applied += N.mergeMembers(S.f, miembros, fuera); }
     if (special.grupos && S.line === "oc") {
       S.f.grupos = special.grupos.map(function (g) { return Object.assign({}, g, { miembros: (g.miembros || []).slice() }); });
       applied++;

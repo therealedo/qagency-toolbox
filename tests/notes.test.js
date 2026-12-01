@@ -2536,6 +2536,45 @@ test("mergeMembers: con la titular fuera de los miembros, todos se agregan aunqu
   assert.equal(N.mergeMembers(g, ["LUCIA MENDEZ RIVAS", "TOMAS MENDEZ RIVAS"]), 1);
 });
 
+/* My Plans & Programs con un apellido arriba ("Rivas     Menu"): no es el
+   nombre de pila de ningún miembro, pero la titular del caso (como la
+   escribe el App Summary o la carta de elegibilidad) es uno de ellos, así
+   que está en el plan y pide cobertura. */
+test("titularEnLista: la titular del caso entre los miembros del plan, aunque arriba diga otro nombre", () => {
+  const f = { nombres: "CARLA", apellidos: "RIVAS", personas: [{ titular: true, taxes: true, cobertura: true }] };
+  assert.equal(N.titularEnLista(f, ["BRUNO RIVAS", "CARLA RIVAS"], "RIVAS"), true);
+  /* con la titular en el plan, sus miembros entran como siempre y ella sigue pidiendo cobertura */
+  assert.equal(N.mergeMembers(f, ["BRUNO RIVAS", "CARLA RIVAS"], false), 1);
+  assert.deepEqual(f.personas.map((p) => [p.titular ? "TITULAR" : p.nombre, p.cobertura]), [["TITULAR", true], ["BRUNO RIVAS", true]]);
+  /* los hijos sin la madre: ella no está en el plan */
+  const g = { nombres: "ROSALBA", apellidos: "MENDEZ", personas: [{ titular: true, taxes: true, cobertura: true }] };
+  assert.equal(N.titularEnLista(g, ["LUCIA MENDEZ RIVAS", "TOMAS MENDEZ RIVAS"], "ROSALBA"), false);
+  /* sin el nombre completo del titular no se sabe (My Plans & Programs soltado primero: como antes) */
+  assert.equal(N.titularEnLista({ nombres: "", apellidos: "", personas: [{ titular: true }] }, ["CARLA RIVAS"], "RIVAS"), false);
+  assert.equal(N.titularEnLista({ nombres: "RIVAS", apellidos: "", personas: [{ titular: true }] }, ["CARLA RIVAS"], "RIVAS"), false);
+  /* escrito distinto (Zoho con los dos apellidos): no se da por el mismo, como antes */
+  assert.equal(N.titularEnLista({ nombres: "CARLA", apellidos: "RIVAS PAZ", personas: [{ titular: true }] }, ["CARLA RIVAS"], "RIVAS"), false);
+});
+
+/* El padre, dueño de la cuenta, no está en el plan y su hijo se llama casi
+   igual (Jose Perez, sin JR), o la madre y la hija (Maria Jose Garcia y
+   Maria Perez Garcia). El titular sigue fuera del plan, sin cobertura. */
+test("titularEnLista: un hijo que se llama casi como el titular fuera del plan no es el titular", () => {
+  const kids = ["JOSE PEREZ", "ANA PEREZ"];
+  const tit = (nombres, apellidos, extra) => ({ nombres, apellidos, personas: [{ titular: true, taxes: true, cobertura: true }].concat(extra || []) });
+  /* arriba su nombre de pila; en el caso con y sin el segundo nombre */
+  assert.equal(N.titularEnLista(tit("JOSE MIGUEL", "PEREZ"), kids, "JOSE MIGUEL"), false);
+  assert.equal(N.titularEnLista(tit("JOSE", "PEREZ"), kids, "JOSE MIGUEL"), false);
+  /* arriba el apellido: el nombre completo del padre no es el del hijo */
+  assert.equal(N.titularEnLista(tit("JOSE MIGUEL", "PEREZ"), kids, "PEREZ"), false);
+  /* el App Summary ya trajo al hijo con ese nombre: el miembro es él */
+  assert.equal(N.titularEnLista(tit("JOSE", "PEREZ", [{ nombre: "JOSE PEREZ", parentesco: "Hijo/a", taxes: true, cobertura: true }]), kids, "PEREZ"), false);
+  assert.equal(N.titularEnLista(tit("MARIA JOSE", "GARCIA"), ["MARIA PEREZ GARCIA", "LUIS PEREZ GARCIA"], "MARIA JOSE"), false);
+  assert.equal(N.titularEnLista(tit("MARIA", "GARCIA"), ["MARIA PEREZ GARCIA", "LUIS PEREZ GARCIA"], "MARIA JOSE"), false);
+  /* una página de cancelación solo trae los nombres de pila */
+  assert.equal(N.titularEnLista(tit("MARIA", "PEREZ"), ["MARIA", "CELIA"], "MARIA JOSE"), false);
+});
+
 test("cobertura detenida: la madre, dueña de la cuenta, no se cancela; una línea por hijo y sus archivos", () => {
   const fields = X.extract(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "OC My Plans & Programs Stopped Coverage.txt"), "utf8"), "document.pdf", "oc").fields;
   const f = { nombres: fields.titularCuenta, apellidos: "", personas: [{ titular: true, taxes: true, cobertura: false }] };
