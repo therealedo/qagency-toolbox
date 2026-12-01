@@ -748,6 +748,23 @@ test("My Plans & Programs: un plan de salud con Dental en el nombre sigue siendo
   assert.equal(f.prima, "$78.37");
 });
 
+test("My Plans & Programs: el nombre partido antes o después del \"|\" se junta hasta el estado de la tarjeta", () => {
+  const oscar = fixture("OC My Plans & Programs Oscar Network");
+  const card = "Initial enrollment\nSilver Core Plan CSR 200 | with\nGo to my plan benefits\nAdventHealth\n";
+  assert.ok(oscar.includes(card));
+  const plan = (text) => X.extract(text, "document.pdf", "oc").fields.plan;
+  /* el primer pedazo también se parte: sube hasta la línea de encima, no hasta el estado */
+  assert.equal(plan(oscar.replace(card, "Initial enrollment\nSilver Elite Saver Plan\nGo to my plan benefits\nCSR 250 | with\nAdventHealth\n")), "Silver Elite Saver Plan CSR 250");
+  /* un "|" suelto o en la línea del estado no es parte del nombre */
+  assert.equal(plan(oscar.replace(card, "Initial enrollment |\nEveryday Bronze\nGo to my plan benefits\n")), "Everyday Bronze");
+  assert.equal(plan(oscar.replace(card, "Initial enrollment\n|\nEveryday Bronze\nGo to my plan benefits\n")), "Everyday Bronze");
+  /* partido justo antes del primer "|", con la última línea sin "|" */
+  const bcbs = fixture("OC My Plans & Programs BCBS NC Pipes");
+  const pipes = "Blue Home Bronze Standard | $50 PCP\nGo to my plan benefits\n| $25 Tier 1 Rx | HSA Eligible |\nCommunication\npreferences                    Integrated | with Novant Health                       Change plans\n";
+  assert.ok(bcbs.includes(pipes));
+  assert.equal(plan(bcbs.replace(pipes, "Blue Home Bronze Standard\nGo to my plan benefits\n| $50 PCP | $25 Tier 1 Rx | HSA\nCommunication\npreferences                    Eligible | Integrated with                       Change plans\nNovant Health\n")), "Blue Home Bronze Standard");
+});
+
 for (const [name, exp] of Object.entries(OC_DOCS)) {
   test(name + ": tipo y datos sin el nombre del archivo", () => {
     const r = X.extract(fixture(name), "document.pdf", "oc");
