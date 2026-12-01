@@ -366,6 +366,14 @@ test("varias pólizas: la nota de la cotización nombra cada producto y la fecha
   assert.doesNotMatch(sinFecha, /Fecha efectiva/);
 });
 
+test("una sola póliza: la nota de la cotización no lleva las filas del agente", () => {
+  const d = Object.assign({}, CASO, HOSP, { outcome: "cotizacion", agenteIni: "MR", talkerNombre: "Pedro Perez",
+    personas: [{ titular: true, cobertura: true }] });
+  assert.doesNotMatch(N.buildNote(d), /NPN|Habló con el cliente/);
+  /* la app enviada del mismo caso sí las lleva */
+  assert.match(N.buildNote(Object.assign({}, d, { outcome: "enviada" })), /\nNPN: MR\nHabló con el cliente: PEDRO PEREZ/);
+});
+
 test("varias pólizas: la cotización de dos pólizas del mismo producto lo nombra una vez", () => {
   const DENTAL2 = Object.assign({}, DENTAL, { compania: "HUMANA", plan: "Dental Basic", poliza: "H001111" });
   const solo = Object.assign({}, CASO, { outcome: "cotizacion", personas: [{ titular: true, cobertura: true }] });

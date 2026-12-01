@@ -1164,7 +1164,8 @@
 
   function bodySupp(d, add, raw) {
     bodySuppPolicy(d, add, raw);
-    agentRows(d, add);
+    /* la cotización no lleva agente, igual que en bodySuppMulti */
+    if (outcomeOf(d).id !== "cotizacion") { agentRows(d, add); }
   }
   /* lo de una póliza: el plan cotizado, o la póliza y su pago */
   function bodySuppPolicy(d, add, raw) {
