@@ -735,6 +735,9 @@
   function namePart(s) {
     return !PLAN_STOP.test(s) && !datesIn(s).length && /[a-z]{3}/i.test(s) && s.indexOf("(") < 0 && !/\$\d/.test(s);
   }
+  /* el estado de la tarjeta ("Initial enrollment", también con un "|" suelto
+     al final): ahí empieza la tarjeta, el nombre está debajo */
+  function cardStatus(s) { return CARD_STATUS.test(String(s).replace(/[\s|]+$/, "")); }
   /* el código del plan solo ("27M07-01C") */
   function planCode(s) { return /^[A-Z0-9][A-Z0-9\-]*$/.test(s) && /\d/.test(s); }
 
@@ -771,14 +774,30 @@
         /* beneficios separados por "|" en varias líneas, con el botón en
            medio ("Blue Home Bronze Standard | $50 PCP" / "Go to my plan
            benefits" / "| $25 Tier 1 Rx | HSA Eligible |" / "Integrated |
-           with Novant Health"): se sube mientras siga el "|" */
-        if (c.indexOf("|") >= 0) {
+           with Novant Health"): se sube mientras siga el "|". También cuando
+           el "|" queda solo arriba, con el botón en medio ("Silver Core Plan
+           CSR 200 | with" / "Go to my plan benefits" / "AdventHealth") */
+        if (c.indexOf("|") >= 0 || top === j) {
           for (var q = j - 1; q >= 0 && q >= j - 6; q--) {
             var pipe = nameCell(doc.lines[q]);
             if (pipe === null) { continue; }
-            if (!pipe || PLAN_STOP.test(pipe) || pipe.indexOf("|") < 0) { break; }
+            if (!pipe || PLAN_STOP.test(pipe) || cardStatus(pipe) || pipe.indexOf("|") < 0) { break; }
             chunk.unshift(pipe); top = q;
           }
+          /* el nombre también se parte antes del "|" ("Silver Elite Saver
+             Plan" / "CSR 250 | with", o "Blue Home Bronze Standard" / "| $50
+             PCP"): se sube hasta dos líneas más, sin pasar del estado de la
+             tarjeta ("Initial enrollment") */
+          if (chunk.join(" ").indexOf("|") >= 0) {
+            for (var u = top - 1, more = 0; u >= lo && u >= top - 4 && more < 2; u--) {
+              var head = nameCell(doc.lines[u]);
+              if (head === null) { continue; }
+              if (!head || !namePart(head) || cardStatus(head) || head.indexOf("|") >= 0) { break; }
+              chunk.unshift(head); top = u; more++;
+            }
+          }
+          /* un "|" suelto sin nombre arriba no es parte del nombre */
+          if (chunk[0].charAt(0) === "|" && c.indexOf("|") < 0) { chunk = [c]; top = j; }
         }
         /* los beneficios empiezan en su propia línea ("($0 Deductible / …"):
            el plan es la primera línea de arriba que no es menú ni botón

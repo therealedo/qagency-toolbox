@@ -644,6 +644,13 @@ const OC_DOCS = {
   "OC My Plans & Programs BCBS NC Pipes": { type: "oc_plans", net: "plans", fields: { titularPlan: "DANA HOLLOWAY",
     plan: "Blue Home Bronze Standard", planId: "11512NC0400099", prima: "$101.41", appId: "4412345692", miembros: "DANA HOLLOWAY",
     nombres: "DANA", apellidos: "HOLLOWAY", efectiva: "01/01/2027", estado: "Active", compania: "BCBS OF NC", telCompania: "(800) 324-4973", anio: "2027" } },
+  /* Oscar parte el nombre después del "|" y el botón queda en medio
+     ("Silver Core Plan CSR 200 | with" / "Go to my plan benefits" /
+     "AdventHealth"): la línea de encima del Plan ID no trae el "|", pero el
+     plan sigue siendo lo de antes del primero, no "AdventHealth" */
+  "OC My Plans & Programs Oscar Network": { type: "oc_plans", net: "plans", fields: { titularPlan: "MARISOL ANDREA VIDAL CRUZ",
+    plan: "Silver Core Plan CSR 200", planId: "21525FL0010012", prima: "$130.40", appId: "4412345693", miembros: "MARISOL ANDREA VIDAL CRUZ\nTOMAS REY",
+    nombres: "MARISOL ANDREA", apellidos: "VIDAL CRUZ", efectiva: "01/01/2027", estado: "Initial enrollment", compania: carrierOf("oc", "Oscar"), anio: "2027" } },
   /* la guía que viene detrás de la carta habla de documentos: nadie los pidió */
   "OC Eligibility Notice": { type: "oc_elig", net: "eligibility", fields: {
     appId: "4412345678", anio: "2027", nombres: "LAURA", apellidos: "RAMOS", ingreso: "$31,200.00", fechaElig: "11/04/2026" } },
@@ -739,6 +746,23 @@ test("My Plans & Programs: un plan de salud con Dental en el nombre sigue siendo
   const f = X.extract(text, "document.pdf", "oc").fields;
   assert.equal((f.grupos || []).length, 2);
   assert.equal(f.prima, "$78.37");
+});
+
+test("My Plans & Programs: el nombre partido antes o después del \"|\" se junta hasta el estado de la tarjeta", () => {
+  const oscar = fixture("OC My Plans & Programs Oscar Network");
+  const card = "Initial enrollment\nSilver Core Plan CSR 200 | with\nGo to my plan benefits\nAdventHealth\n";
+  assert.ok(oscar.includes(card));
+  const plan = (text) => X.extract(text, "document.pdf", "oc").fields.plan;
+  /* el primer pedazo también se parte: sube hasta la línea de encima, no hasta el estado */
+  assert.equal(plan(oscar.replace(card, "Initial enrollment\nSilver Elite Saver Plan\nGo to my plan benefits\nCSR 250 | with\nAdventHealth\n")), "Silver Elite Saver Plan CSR 250");
+  /* un "|" suelto o en la línea del estado no es parte del nombre */
+  assert.equal(plan(oscar.replace(card, "Initial enrollment |\nEveryday Bronze\nGo to my plan benefits\n")), "Everyday Bronze");
+  assert.equal(plan(oscar.replace(card, "Initial enrollment\n|\nEveryday Bronze\nGo to my plan benefits\n")), "Everyday Bronze");
+  /* partido justo antes del primer "|", con la última línea sin "|" */
+  const bcbs = fixture("OC My Plans & Programs BCBS NC Pipes");
+  const pipes = "Blue Home Bronze Standard | $50 PCP\nGo to my plan benefits\n| $25 Tier 1 Rx | HSA Eligible |\nCommunication\npreferences                    Integrated | with Novant Health                       Change plans\n";
+  assert.ok(bcbs.includes(pipes));
+  assert.equal(plan(bcbs.replace(pipes, "Blue Home Bronze Standard\nGo to my plan benefits\n| $50 PCP | $25 Tier 1 Rx | HSA\nCommunication\npreferences                    Eligible | Integrated with                       Change plans\nNovant Health\n")), "Blue Home Bronze Standard");
 });
 
 for (const [name, exp] of Object.entries(OC_DOCS)) {
