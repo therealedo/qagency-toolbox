@@ -2937,6 +2937,44 @@ test("el cónyuge en un grupo y un hijo en otro: los archivos van con el titular
   assert.match(N.buildSms(sp), /^Estimada Nora: /);
 });
 
+test("Pendiente con los padres: el Consent va a nombre de quien tiene el código Q, y la casilla sale para los dos", () => {
+  const pend = (codes, extra) => padres(codes, Object.assign({ outcome: "pendiente", grupos: [] }, extra));
+  assert.equal(nameOf(pend(["", "777"]), "consent"), "Vega Luna, Jorge - OC_Consent Ambetter 2026 NOV");
+  assert.equal(nameOf(pend(["555", ""]), "consent"), "Mora Diaz, Elena - OC_Consent Ambetter 2026 NOV");
+  assert.equal(N.changeSheet(pend(["", "777"])).archivo, "Vega Luna, Jorge - OC_Change Sheet 2027");
+  /* sin reporte, la casilla sale por el grupo: las dos hasta que una tiene el código */
+  assert.deepEqual(N.casillasQ(pend()), [1, 2]);
+  assert.deepEqual(N.casillasQ(pend(["", "777"])), [2]);
+  /* sin código, los archivos van a nombre de la primera y se avisa */
+  assert.equal(nameOf(pend(), "consent"), "Mora Diaz, Elena - OC_Consent Ambetter 2026 NOV");
+  const aviso = (d) => N.warnings(d, "").filter((w) => /código Q/.test(w));
+  assert.deepEqual(aviso(pend()), ["Archivos: falta el código Q de Elena o Jorge (los archivos van a nombre de quien lo tiene)."]);
+  assert.deepEqual(aviso(pend(["", "777"])), []);
+  /* revisará los planes: no se guarda nada, no se avisa */
+  assert.deepEqual(aviso(pend([], { revisaPlanes: true })), []);
+  /* el apellido de la titular ya no va en los archivos */
+  assert.ok(!N.warnings(pend(["", "777"], { apellidos: "" }), "").some((w) => /apellido del titular/.test(w)));
+});
+
+test("Pendiente: un hijo solo, sus archivos; varios hijos, la titular; el cónyuge, como antes", () => {
+  const base = { line: "oc", outcome: "pendiente", gestion: "nueva", codigoQ: "1234", compania: "AMBETTER", anio: "2027", fecha: "11/30/2026", nombres: "NADIA", apellidos: "PARDO" };
+  const tit = { titular: true, taxes: true, cobertura: false };
+  const uno = make(Object.assign({}, base, { personas: [tit, { nombre: "BRUNO PARDO", parentesco: "Hijo/a", taxes: true, cobertura: true, codigoQ: "111" }] }));
+  assert.equal(nameOf(uno, "consent"), "Pardo, Bruno - OC_Consent Ambetter 2026 NOV");
+  assert.deepEqual(N.casillasQ(uno), [1]);
+  const varios = make(Object.assign({}, base, { personas: [tit, { nombre: "BRUNO PARDO", parentesco: "Hijo/a", taxes: true, cobertura: true },
+    { nombre: "ELIAN PARDO", parentesco: "Hijo/a", taxes: true, cobertura: true }] }));
+  assert.equal(nameOf(varios, "consent"), "Pardo, Nadia - OC_Consent Ambetter 2026 NOV");
+  assert.deepEqual(N.casillasQ(varios), []);
+  const sp = make(Object.assign({}, base, { personas: [tit, { nombre: "CARLOS RUIZ", parentesco: "Cónyuge", taxes: true, cobertura: true },
+    { nombre: "ELENA MORA DIAZ", parentesco: "Padre/Madre", taxes: true, cobertura: true }] }));
+  assert.equal(nameOf(sp, "consent"), "Ruiz, Carlos - OC_Consent Ambetter 2026 NOV");
+  /* la casilla en la app enviada: la de las líneas del reporte */
+  assert.deepEqual(N.casillasQ(padres()), [1, 2]);
+  assert.deepEqual(N.casillasQ(hijos()), [1, 2, 3, 4]);
+  assert.deepEqual(N.casillasQ(madre()), [1, 0]);
+});
+
 test("tablaAjena: un Jr escrito tras el nombre es el mismo Jr del final", () => {
   const doc = { nombres: "", apellidos: "", personas: [{ nombre: "JULIO MENA DUARTE JR", titular: true }] };
   assert.equal(N.tablaAjena({ nombres: "JULIO JR.", apellidos: "MENA DUARTE" }, doc), false);

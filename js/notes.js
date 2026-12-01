@@ -729,13 +729,30 @@
      siguen con una línea cada uno. Con varios grupos, los archivos siguen
      con el titular. */
   function unSoloGrupo(d) {
-    if (!soloHijos(d)) { return null; }
+    if (!soloHijos(d) && !pendienteSinTitular(d)) { return null; }
     var cov = conCobertura(d);
     var raw = (Array.isArray(d.grupos) ? d.grupos : []).filter(function (g) { return g && (g.miembros || []).length; });
     if (!cov.length || raw.length > 1) { return null; }
     if (!raw.length && cov.length > 1 && !cov.some(function (p) { return p.parentesco === "Padre/Madre"; })) { return null; }
     var c = cabeza(cov);
     return { lead: c.lead, miembros: cov, opciones: c.opciones };
+  }
+  /* Pendiente sin reporte: el titular no aplica y tampoco un cónyuge (los
+     padres, o un hijo). Lo que se guarda (el Consent, la Hoja de cambios)
+     sigue la misma regla del único grupo. */
+  function pendienteSinTitular(d) {
+    var t = titularOf(d);
+    return d.line === "oc" && outcomeOf(d).id === "pendiente" && !!t && !t.cobertura &&
+      !personas(d).some(function (p) { return p.parentesco === "Cónyuge" && p.cobertura; });
+  }
+  /* De quiénes se ve la casilla del código Q: las personas de las líneas del
+     reporte; en Pendiente, sin reporte, las del único grupo. */
+  function casillasQ(d) {
+    var out = [];
+    reportLines(d).forEach(function (r) { r.opciones.forEach(function (i) { if (out.indexOf(i) < 0) { out.push(i); } }); });
+    var uno = outcomeOf(d).id === "pendiente" ? unSoloGrupo(d) : null;
+    if (uno) { uno.opciones.forEach(function (p) { if (out.indexOf(p.idx) < 0) { out.push(p.idx); } }); }
+    return out;
   }
   /* Quién lleva la línea de un grupo de varios: quien tiene un código Q de
      verdad; si no, quien tiene New o Sin Code; si no, el primero. opciones:
@@ -2467,6 +2484,11 @@
       if (!val(d.compania)) { w.push("Reporte: falta la compañía."); }
       if (!val(d.anio)) { w.push("Reporte: falta el año del plan."); }
     }
+    /* Pendiente sin el titular: los archivos van a nombre de quien tiene el código Q */
+    var pend = outcomeOf(d).id === "pendiente" && networkOf(d).length ? unSoloGrupo(d) : null;
+    if (pend && pend.opciones.length > 1 && !codigoDe(pend.lead)) {
+      w.push("Archivos: falta el código Q de " + listaO(pend.opciones.map(function (p) { return p.first; })) + " (los archivos van a nombre de quien lo tiene).");
+    }
     /* grupos en planes distintos: cada plan tiene su Summary of Benefits */
     if (appEnviada(d) && distinctPlans(d).length > 1) {
       w.push("Email: los grupos de cobertura tienen planes distintos (" + distinctPlans(d).join(", ") + "): adjunta el Summary of Benefits de cada uno.");
@@ -2814,7 +2836,7 @@
 
   var api = {
     changeSheet: changeSheet,
-    reportLines: reportLines,
+    reportLines: reportLines, casillasQ: casillasQ,
     docConflicts: docConflicts, isOtherClient: isOtherClient, keepOtherClient: keepOtherClient, keepCaseFields: keepCaseFields, rereadEntry: rereadEntry,
     fileLine: fileLine, homeLine: homeLine, CASE_KEYS: CASE_KEYS, swapLine: swapLine, dropDocValues: dropDocValues, lineIdentity: lineIdentity,
     tablaAjena: tablaAjena,
