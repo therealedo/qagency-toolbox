@@ -675,6 +675,13 @@ const OC_DOCS = {
     referidos: [{ nombre: "LUIS", programa: "Medicaid" }],
     docs: [{ cat: "immigration", persona: "PEDRO", fecha: "03/01/2027" }, { cat: "immigration", persona: "ROSALIA", fecha: "03/01/2027" },
       { cat: "immigration", persona: "CELESTE GARCIA", fecha: "03/01/2027" }] } },
+  /* los nombres de la tabla van cortados (11 letras: "Valeria De" es Valeria
+     De La Paz) y uno lleva su apellido entero ("Soto"): los documentos son
+     de las tres personas con punto, no del titular */
+  "OC Eligibility Notice Cut Names ES": { type: "oc_elig", net: "eligibility", fields: {
+    appId: "4412345701", fechaElig: "12/01/2026", anio: "2027", nombres: "HECTOR", apellidos: "RUIZ MENA", ingreso: "$28,000.00",
+    docs: [{ cat: "immigration", persona: "PAOLA SOTO", fecha: "03/06/2027" }, { cat: "immigration", persona: "LUCIA MARIA", fecha: "03/06/2027" },
+      { cat: "immigration", persona: "VALERIA DE", fecha: "03/06/2027" }] } },
   /* dos grupos de cobertura y, en «Medicaid and CHIP coverage», el hijo que
      el Mercado envía a la agencia del estado (su apellido sigue en la línea
      de abajo, después de "Remove") */

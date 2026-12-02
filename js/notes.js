@@ -1406,14 +1406,46 @@
   function personaLabel(f, p) { return p.titular ? upper(val(f.nombres) + " " + val(f.apellidos)) : upper(p.nombre); }
 
   /* La persona del hogar con ese nombre; con solo el nombre de pila
-     ("YANET"), la única cuyo nombre empieza así. */
+     ("YANET"), la única cuyo nombre empieza así; si no, la única que el aviso
+     de elegibilidad escribe así (avisoFits). */
   function findPersona(f, name) {
     var list = f.personas || [];
     var ps = list.filter(function (p) { return sameName(personaLabel(f, p), name); });
     if (!ps.length && val(name).indexOf(" ") < 0) {
       ps = list.filter(function (p) { return sameName(personaLabel(f, p).split(" ")[0], name); });
     }
+    if (!ps.length) { ps = list.filter(function (p) { return avisoFits(f, p, name); }); }
     return ps.length === 1 ? ps[0] : null;
+  }
+
+  /* La tabla del aviso de elegibilidad escribe los nombres de pila cortados
+     a 11 letras ("MARIA JOSEF" por Maria Josefa, "VALERIA DE" por Valeria De La Paz) y debajo
+     el apellido entero o su inicial, que no se lee ("PAOLA SOTO", "LUCIA
+     MARIA"). Una persona se escribe así si el aviso empieza con sus nombres
+     de pila, enteros o cortados en la letra 11, y lo que sigue son sus
+     primeros apellidos, enteros. Del titular se sabe dónde empiezan sus
+     apellidos; de los demás se prueba cada corte de su nombre. Una palabra
+     entera no es el corte de otra más larga: "MARIA JOSE" no es MARIA JOSEFA,
+     que el aviso escribe "MARIA JOSEF". */
+  var AVISO_CORTE = 11;
+  function avisoFits(f, p, name) {
+    var w = words(name);
+    if (!w.length) { return false; }
+    var splits = p.titular ? [[words(f.nombres), words(f.apellidos)]] : [];
+    if (!p.titular) {
+      var x = words(p.nombre);
+      for (var t = 1; t <= x.length; t++) { splits.push([x.slice(0, t), x.slice(t)]); }
+    }
+    return splits.some(function (sp) {
+      var pila = sp[0].join(" "), cortado = pila.length > AVISO_CORTE ? pila.slice(0, AVISO_CORTE).trim() : pila;
+      if (!pila) { return false; }
+      for (var s = 1; s <= w.length; s++) {
+        var given = w.slice(0, s).join(" "), rest = w.slice(s);
+        if ((given === pila || given === cortado) && rest.length <= sp[1].length &&
+            rest.every(function (r, i) { return r === sp[1][i]; })) { return true; }
+      }
+      return false;
+    });
   }
 
   /* Documentos pedidos o enviados (carta de elegibilidad, Docs Submitted)
@@ -1429,7 +1461,11 @@
   function discardRow(f, row) {
     if (!row || !row.src) { return; }
     f.descartados = f.descartados || [];
-    if (f.descartados.indexOf(row.src) < 0) { f.descartados.push(row.src); }
+    var srcs = [row.src];
+    /* un documento pedido es de un documento y de una persona: no vuelve ni
+       con el nombre del documento ni con el de la persona del hogar */
+    if (row.src.indexOf("doc:") === 0 && val(row.persona)) { srcs.push(rowSource("doc", row.cat + "|" + row.persona)); }
+    srcs.forEach(function (s) { if (f.descartados.indexOf(s) < 0) { f.descartados.push(s); } });
   }
 
   /* `files`: los archivos leídos; la casilla y el archivo de Docs Submitted
@@ -1445,9 +1481,14 @@
         isTit = match === tit;
       }
       persona = persona || titName;
+      /* el nombre como lo escribe el documento ("LUCIA MARIA"): la fila sigue
+         siendo de ese documento aunque pase a una persona del hogar */
+      var raw = !x.titular && x.persona ? upper(x.persona) : "";
       /* dos filas del titular son la misma aunque una se leyó antes de saber
          su nombre ("Upload documents" antes que la carta) */
-      var dup = f.docs.filter(function (y) { return y.cat === x.cat && (sameName(y.persona, persona) || (isTit && y.titular)); })[0];
+      var dup = f.docs.filter(function (y) {
+        return y.cat === x.cat && (sameName(y.persona, persona) || (raw && y.from && sameName(y.from, raw)) || (isTit && y.titular));
+      })[0];
       if (dup) {
         if (isTit && persona && !val(dup.persona)) {
           var keyBefore = docKey(dup);
@@ -1463,15 +1504,55 @@
       }
       /* la fila que el agente borró o cambió (otro tipo, otra persona) no
          vuelve cuando los documentos se usan de nuevo */
-      var src = rowSource("doc", x.cat + "|" + persona);
-      if (discarded(f, src) || f.docs.some(function (y) { return y.src === src; })) { return; }
+      var src = rowSource("doc", x.cat + "|" + (raw || persona)), mine = rowSource("doc", x.cat + "|" + persona);
+      /* ni con el nombre de la persona del hogar (así las guardaban antes) */
+      if (discarded(f, src) || discarded(f, mine) || f.docs.some(function (y) { return y.src === src || y.src === mine; })) { return; }
       /* titular: el documento es del titular aunque luego se corrija su nombre */
       var item = { cat: x.cat, persona: persona, fecha: x.fecha || "", enviado: !!x.enviado, doc: x.doc || "", auto: true, titular: isTit, src: src };
+      if (raw) { item.from = raw; }
       f.docs.push(item);
       if (x.enviado) { sent.push(item); }
       added++;
     });
     return added;
+  }
+
+  /* Un documento pedido antes de que llegara el hogar (el aviso leído antes
+     del App Summary) quedó con el nombre del documento. Cuando esa persona ya
+     está en el hogar, la fila pasa a ser suya, con su casilla y su archivo de
+     Docs Submitted; si esa persona ya tenía la misma fila (un Docs Submitted
+     leído antes), las dos son una. Solo las filas que siguen con el nombre
+     del documento (el agente no eligió a otra persona), aunque el agente las
+     haya revisado o marcado como enviadas. La fila de alguien que el agente
+     borró se va. Devuelve cuántas filas cambiaron. */
+  function relinkDocs(f, files) {
+    var n = 0, tit = (f.personas || [])[0], gone = [];
+    (f.docs || []).forEach(function (row) {
+      if (gone.indexOf(row) >= 0 || row.titular || !val(row.persona)) { return; }
+      if (row.from ? !sameName(row.persona, row.from) : !row.auto) { return; }
+      var m = findPersona(f, row.persona), label = m ? personaLabel(f, m) : "";
+      if (!m || !val(label) || sameName(label, row.persona)) { return; }
+      var isTit = m === tit;
+      n++;
+      if (discarded(f, rowSource("doc", row.cat + "|" + label))) { gone.push(row); return; }
+      var keyBefore = docKey(row);
+      var same = f.docs.filter(function (y) {
+        return y !== row && gone.indexOf(y) < 0 && y.cat === row.cat && (sameName(y.persona, label) || (isTit && y.titular));
+      })[0];
+      if (same) {
+        if (row.fecha && !same.fecha) { same.fecha = row.fecha; }
+        if (row.enviado && !same.enviado) { same.enviado = true; same.doc = same.doc || row.doc || ""; }
+        if (!val(same.persona)) { var sameBefore = docKey(same); same.persona = label; moveDocKey(f, files, sameBefore, docKey(same)); }
+        moveDocKey(f, files, keyBefore, docKey(same));
+        gone.push(row);
+        return;
+      }
+      row.persona = label;
+      if (isTit) { row.titular = true; }
+      moveDocKey(f, files, keyBefore, docKey(row));
+    });
+    if (gone.length) { f.docs = f.docs.filter(function (y) { return gone.indexOf(y) < 0; }); }
+    return n;
   }
 
   /* La misma persona escrita de dos maneras: "BEATRIZ MARIA DIAZ" en Zoho y
@@ -3230,7 +3311,7 @@
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
     personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, networkDocs: networkDocs, docKey: docKey,
-    mergeDocs: mergeDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, titularEnLista: titularEnLista, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
+    mergeDocs: mergeDocs, relinkDocs: relinkDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, titularEnLista: titularEnLista, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
     sobMatches: sobMatches, sobPick: sobPick, sobIdsIn: sobIdsIn,

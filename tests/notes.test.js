@@ -1324,7 +1324,7 @@ test("mergeDocs: el documento enviado marca como enviado al que ya estaba pedido
   N.mergeDocs(f, [{ cat: "immigration", persona: "YANET SOTO MESA", fecha: "01/31/2027" }], sent);
   assert.equal(N.mergeDocs(f, [{ cat: "immigration", persona: "YANET SOTO MESA", enviado: true, doc: "Employment Authorization Card (I-766)" }], sent), 1);
   assert.equal(f.docs.length, 1);
-  assert.deepEqual(f.docs[0], { cat: "immigration", persona: "YANET SOTO MESA", fecha: "01/31/2027", enviado: true, doc: "Employment Authorization Card (I-766)", auto: true, titular: false, src: "doc:IMMIGRATION|YANETSOTOMESA" });
+  assert.deepEqual(f.docs[0], { cat: "immigration", persona: "YANET SOTO MESA", fecha: "01/31/2027", enviado: true, doc: "Employment Authorization Card (I-766)", auto: true, titular: false, src: "doc:IMMIGRATION|YANETSOTOMESA", from: "YANET SOTO MESA" });
   assert.deepEqual(sent, [f.docs[0]]);
   /* la misma carta otra vez no agrega nada */
   assert.equal(N.mergeDocs(f, [{ cat: "immigration", persona: "YANET SOTO MESA", enviado: true }], []), 0);
@@ -1372,6 +1372,165 @@ test("mergeDocs: los acentos no cuentan al buscar a la persona", () => {
   N.mergeDocs(f, [{ cat: "income", persona: "JOSE NUNEZ" }], sent);
   assert.equal(f.docs[0].persona, "JOSÉ NÚÑEZ");
   assert.equal(f.docs[0].titular, true);
+});
+
+/* El aviso de elegibilidad corta los nombres de su tabla (11 letras) y a
+   veces trae el apellido entero: "PAOLA SOTO", "LUCIA MARIA", "VALERIA DE". */
+const largo = (extra) => Object.assign({
+  nombres: "HECTOR", apellidos: "RUIZ MENA", docs: [], net: {},
+  personas: [{ titular: true }, { nombre: "LUCIA MARIA RUIZ SOTO" }, { nombre: "PAOLA SOTO LARA" }, { nombre: "VALERIA DE LA PAZ RUIZ SOTO" }]
+}, extra);
+const cortados = () => [{ cat: "immigration", persona: "PAOLA SOTO", fecha: "03/06/2027" },
+  { cat: "immigration", persona: "LUCIA MARIA", fecha: "03/06/2027" }, { cat: "immigration", persona: "VALERIA DE", fecha: "03/06/2027" }];
+
+test("mergeDocs: el nombre cortado del aviso es de la única persona del hogar cuyo nombre empieza así", () => {
+  const f = largo(), sent = [];
+  N.mergeDocs(f, cortados(), sent);
+  assert.deepEqual(f.docs.map((x) => [x.persona, x.titular]),
+    [["PAOLA SOTO LARA", false], ["LUCIA MARIA RUIZ SOTO", false], ["VALERIA DE LA PAZ RUIZ SOTO", false]]);
+  /* Docs Submitted con el nombre entero marca la misma fila */
+  assert.equal(N.mergeDocs(f, [{ cat: "immigration", persona: "LUCIA MARIA RUIZ SOTO", enviado: true, doc: "Passport" }], sent), 1);
+  assert.equal(f.docs.length, 3);
+  assert.deepEqual([f.docs[1].enviado, f.docs[1].doc], [true, "Passport"]);
+  assert.deepEqual(sent, [f.docs[1]]);
+  /* el titular con su nombre cortado sigue siendo el titular */
+  const g = largo({ nombres: "MARIA JOSEFA", apellidos: "LIMA" });
+  N.mergeDocs(g, [{ cat: "income", persona: "MARIA JOSEF", fecha: "03/06/2027" }], []);
+  assert.deepEqual([g.docs[0].persona, g.docs[0].titular], ["MARIA JOSEFA LIMA", true]);
+});
+
+test("mergeDocs: el nombre cortado no se adivina si dos personas empiezan igual, ni con otro primer nombre", () => {
+  const f = largo({ personas: [{ titular: true }, { nombre: "LUCIA MARIA RUIZ SOTO" }, { nombre: "LUCIA MARIANA SOTO" }, { nombre: "VALERIANO DE LEON" }] });
+  N.mergeDocs(f, [{ cat: "immigration", persona: "LUCIA MARIA" }, { cat: "immigration", persona: "VALERIA DE" }], []);
+  assert.deepEqual(f.docs.map((x) => [x.persona, x.titular]), [["LUCIA MARIA", false], ["VALERIA DE", false]]);
+});
+
+/* La carta leída antes del App Summary: todavía no hay hogar, así que las
+   filas quedan con el nombre del aviso; cuando llega el hogar pasan a ser de
+   cada persona, con su casilla y su archivo de Docs Submitted. */
+test("relinkDocs: las filas del aviso leído antes del hogar pasan a la persona del hogar", () => {
+  const f = largo({ personas: [{ titular: true }] }), sent = [];
+  N.mergeDocs(f, cortados(), sent);
+  assert.deepEqual(f.docs.map((x) => x.persona), ["PAOLA SOTO", "LUCIA MARIA", "VALERIA DE"]);
+  const keyBefore = N.docKey(f.docs[1]);
+  f.net[keyBefore] = true;
+  const files = [{ res: { net: keyBefore } }];
+  /* sin hogar no hay a quién pasarlas */
+  assert.equal(N.relinkDocs(f, files), 0);
+  f.personas = largo().personas;
+  assert.equal(N.relinkDocs(f, files), 3);
+  assert.deepEqual(f.docs.map((x) => [x.persona, x.titular]),
+    [["PAOLA SOTO LARA", false], ["LUCIA MARIA RUIZ SOTO", false], ["VALERIA DE LA PAZ RUIZ SOTO", false]]);
+  assert.deepEqual(f.net, { [N.docKey(f.docs[1])]: true });
+  assert.equal(files[0].res.net, N.docKey(f.docs[1]));
+  /* la fila sigue siendo del documento: su origen no cambia */
+  assert.equal(f.docs[1].src, N.rowSource("doc", "immigration|LUCIA MARIA"));
+  assert.equal(N.relinkDocs(f, files), 0);
+  /* el aviso otra vez no repite filas */
+  assert.equal(N.mergeDocs(f, cortados(), []), 0);
+  assert.equal(f.docs.length, 3);
+  /* la fila que el agente borró no vuelve, ni la borrada antes de llegar el hogar */
+  N.discardRow(f, f.docs[1]); f.docs.splice(1, 1);
+  const h = largo({ personas: [{ titular: true }] });
+  N.mergeDocs(h, cortados(), []);
+  N.discardRow(h, h.docs[2]); h.docs.splice(2, 1);
+  h.personas = largo().personas;
+  N.relinkDocs(h, []);
+  N.mergeDocs(f, cortados(), []);
+  N.mergeDocs(h, cortados(), []);
+  assert.deepEqual(f.docs.map((x) => x.persona), ["PAOLA SOTO LARA", "VALERIA DE LA PAZ RUIZ SOTO"]);
+  assert.deepEqual(h.docs.map((x) => x.persona), ["PAOLA SOTO LARA", "LUCIA MARIA RUIZ SOTO"]);
+});
+
+test("relinkDocs: no toca las filas a mano, las del titular, las que ya son del hogar ni las dudosas", () => {
+  const f = largo({ personas: [{ titular: true }, { nombre: "LUCIA MARIA RUIZ SOTO" }, { nombre: "LUCIA MARIANA SOTO" }] });
+  f.docs = [
+    { cat: "ssn", persona: "PAOLA SOTO", auto: false, titular: false },
+    { cat: "income", persona: "", auto: true, titular: true },
+    { cat: "immigration", persona: "LUCIA MARIA RUIZ SOTO", auto: true, titular: false },
+    { cat: "citizenship", persona: "LUCIA MARIA", auto: true, titular: false }
+  ];
+  const before = JSON.stringify(f.docs);
+  f.personas.push({ nombre: "PAOLA SOTO LARA" });
+  assert.equal(N.relinkDocs(f, []), 0);
+  assert.equal(JSON.stringify(f.docs), before);
+});
+
+test("mergeDocs: una palabra entera del aviso no es el corte de otra más larga", () => {
+  /* "MARIA JOSE" tiene 10 letras: no está cortado, así que no es MARIA JOSEFA
+     (el aviso la escribe "MARIA JOSEF"); "CARMEN DEL" no es CARMEN DELIA */
+  const f = largo({ nombres: "PEDRO", apellidos: "GOMEZ DIAZ",
+    personas: [{ titular: true }, { nombre: "MARIA JOSEFA LIMA" }, { nombre: "MARIA GOMEZ" }, { nombre: "CARMEN DELIA SOTO" }] });
+  N.mergeDocs(f, [{ cat: "immigration", persona: "MARIA JOSE" }, { cat: "immigration", persona: "CARMEN DEL" }], []);
+  assert.deepEqual(f.docs.map((x) => [x.persona, x.titular]), [["MARIA JOSE", false], ["CARMEN DEL", false]]);
+  /* el corte de una sola palabra larga, y el nombre cortado con el apellido entero */
+  const g = largo({ personas: [{ titular: true }, { nombre: "FRANCISQUITA ROSA LEON" }, { nombre: "VALERIA DE LA PAZ RUIZ SOTO" }] });
+  N.mergeDocs(g, [{ cat: "ssn", persona: "FRANCISQUIT" }, { cat: "ssn", persona: "VALERIA DE RUIZ" }], []);
+  assert.deepEqual(g.docs.map((x) => x.persona), ["FRANCISQUITA ROSA LEON", "VALERIA DE LA PAZ RUIZ SOTO"]);
+});
+
+/* Antes del App Summary el hogar es solo el titular: el documento de la hija
+   no puede quedar en el titular por parecerse a su nombre. */
+test("mergeDocs: con el hogar sin llegar, el documento de otra persona no pasa al titular", () => {
+  const a = largo({ nombres: "MARIA JOSEFA", apellidos: "LIMA", personas: [{ titular: true }] });
+  N.mergeDocs(a, [{ cat: "citizenship", persona: "MARIA JOSE" }, { cat: "citizenship", persona: "MARIA JOSEF" }], []);
+  assert.deepEqual(a.docs.map((x) => [x.persona, x.titular]), [["MARIA JOSE", false], ["MARIA JOSEFA LIMA", true]]);
+  a.personas.push({ nombre: "MARIA JOSE LIMA PEREZ" });
+  assert.equal(N.relinkDocs(a, []), 1);
+  assert.deepEqual(a.docs.map((x) => [x.persona, x.titular]), [["MARIA JOSE LIMA PEREZ", false], ["MARIA JOSEFA LIMA", true]]);
+  /* la letra cortada ("J") es de un nombre de pila, no del apellido del titular */
+  const b = largo({ nombres: "ANA MARIA", apellidos: "JIMENEZ", personas: [{ titular: true }] });
+  N.mergeDocs(b, [{ cat: "immigration", persona: "ANA MARIA J" }], []);
+  assert.deepEqual(b.docs.map((x) => [x.persona, x.titular]), [["ANA MARIA J", false]]);
+  b.personas.push({ nombre: "ANA MARIA JOSEFINA PEREZ" });
+  N.relinkDocs(b, []);
+  assert.deepEqual(b.docs.map((x) => [x.persona, x.titular]), [["ANA MARIA JOSEFINA PEREZ", false]]);
+});
+
+/* Los documentos se vuelven a usar al quitar uno (redoDocs): se van las filas
+   automáticas y vuelven en el mismo orden. */
+const rehacer = (f, pasos) => { f.docs = f.docs.filter((x) => !x.auto); pasos.forEach((p) => p()); };
+test("relinkDocs: la fila borrada o marcada como enviada no vuelve repetida al usar los documentos otra vez", () => {
+  const f = largo({ personas: [{ titular: true }] }), hogar = largo().personas;
+  const aviso = () => N.mergeDocs(f, cortados(), []);
+  const resumen = () => { f.personas = hogar; N.relinkDocs(f, []); };
+  aviso(); resumen();
+  /* el agente marca la de Lucia como enviada y borra la de Valeria */
+  f.docs[1].enviado = true; delete f.docs[1].auto;
+  N.discardRow(f, f.docs[2]); f.docs.splice(2, 1);
+  /* se quita otro documento: el aviso y el App Summary se vuelven a usar */
+  f.personas = [{ titular: true }];
+  rehacer(f, [aviso, resumen]);
+  assert.deepEqual(f.docs.map((x) => [x.persona, x.enviado]), [["LUCIA MARIA RUIZ SOTO", true], ["PAOLA SOTO LARA", false]]);
+  /* en el otro orden tampoco */
+  rehacer(f, [resumen, aviso]);
+  assert.deepEqual(f.docs.map((x) => [x.persona, x.enviado]), [["LUCIA MARIA RUIZ SOTO", true], ["PAOLA SOTO LARA", false]]);
+});
+
+test("relinkDocs: un Docs Submitted leído antes del hogar y el aviso son una sola fila", () => {
+  const f = largo({ personas: [{ titular: true }] }), sent = [];
+  N.mergeDocs(f, [{ cat: "immigration", persona: "LUCIA MARIA RUIZ SOTO", enviado: true, doc: "Passport" }], sent);
+  const key = N.docKey(f.docs[0]); f.net[key] = true;
+  const files = [{ res: { net: key } }];
+  N.mergeDocs(f, cortados(), []);
+  assert.equal(f.docs.length, 4);
+  f.personas = largo().personas;
+  assert.equal(N.relinkDocs(f, files), 3);
+  assert.deepEqual(f.docs.map((x) => [x.persona, x.fecha, x.enviado]),
+    [["LUCIA MARIA RUIZ SOTO", "03/06/2027", true], ["PAOLA SOTO LARA", "03/06/2027", false], ["VALERIA DE LA PAZ RUIZ SOTO", "03/06/2027", false]]);
+  assert.deepEqual(f.net, { [key]: true });
+  assert.equal(files[0].res.net, key);
+});
+
+test("relinkDocs: la fila revisada sigue pasando a la persona; la que el agente cambió de persona no", () => {
+  const f = largo({ personas: [{ titular: true }] });
+  N.mergeDocs(f, cortados(), []);
+  /* «Están bien» quita auto; el agente eligió a otra persona en la de Valeria */
+  f.docs.forEach((x) => { delete x.auto; });
+  f.docs[2].persona = "HECTOR RUIZ MENA"; f.docs[2].titular = true;
+  f.personas = largo().personas;
+  assert.equal(N.relinkDocs(f, []), 2);
+  assert.deepEqual(f.docs.map((x) => [x.persona, x.titular]), [["PAOLA SOTO LARA", false], ["LUCIA MARIA RUIZ SOTO", false], ["HECTOR RUIZ MENA", true]]);
 });
 
 test("moveDocKey: cambiar la persona de un documento enviado conserva su casilla y su archivo", () => {

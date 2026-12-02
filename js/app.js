@@ -4036,6 +4036,8 @@
       /* quienes el MKPL envió a Medicaid o CHIP (la carta de elegibilidad, My
          Plans & Programs): no piden cobertura, aunque el App Summary diga que sí */
       if (special.referidos) { applied += N.mergeReferidos(S.f, special.referidos, rank); }
+      /* los documentos del aviso leído antes del hogar pasan a quien acaba de llegar */
+      applied += N.relinkDocs(S.f, S.files);
       if (special.docs) { applied += N.mergeDocs(S.f, special.docs, sent, S.files); }
     }
     /* Medicare: un documento con prima prende el interruptor de la prima */
