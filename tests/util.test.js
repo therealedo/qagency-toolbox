@@ -270,7 +270,7 @@ test("aplazable: lo pedido durante la vuelta aplazada se hace en otra; con el to
   assert.equal(n, 0);
 });
 
-test("aplazable: fuera de un lote, pedir lo hace ya; un error no deja nada pendiente", () => {
+test("aplazable: fuera de un lote, pedir lo hace ya; lo pedido antes de un error se hace igual y no queda nada pendiente", () => {
   let n = 0;
   const q = U.aplazable(() => n++, 3);
   q.pedir();
@@ -282,11 +282,18 @@ test("aplazable: fuera de un lote, pedir lo hace ya; un error no deja nada pendi
   s.pedir();
   assert.deepEqual(vistos, [true, "pedido", true, "pedido"]);
   assert.equal(s.ocupado(), false);
-  assert.throws(() => q.lote(() => { q.pedir(); throw new Error("x"); }), /x/);
+  /* un documento pidió volver a usar todo y otro, después, falló: lo pedido
+     se hace igual al terminar (antes se hacía en el momento) y el error sigue */
+  assert.throws(() => q.lote(() => { q.lote(() => q.pedir()); throw new Error("x"); }), /x/);
+  assert.equal(n, 2);
   assert.equal(q.ocupado(), false);
   q.lote(() => {});
-  assert.equal(n, 1);
-  /* un error en la vuelta aplazada tampoco */
+  assert.equal(n, 2);
+  /* si además falla la vuelta, el error que sale es el primero */
+  const z = U.aplazable(() => { throw new Error("vuelta"); }, 3);
+  assert.throws(() => z.lote(() => { z.pedir(); throw new Error("primero"); }), /primero/);
+  assert.equal(z.ocupado(), false);
+  /* un error en la vuelta aplazada no deja nada pendiente */
   let falla = true, m = 0;
   const r = U.aplazable(() => { m++; r.pedir(); if (falla) { throw new Error("y"); } }, 3);
   assert.throws(() => r.lote(() => r.pedir()), /y/);

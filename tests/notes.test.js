@@ -2858,6 +2858,10 @@ test("relectura: My Plans con un apellido arriba usado primero; el App Summary d
   assert.equal(N.pideRelectura({ nombres: " ruíz " }, { nombre: "RUIZ" }, oc), false);
   assert.equal(N.pideRelectura({ nombres: "Ruiz  Mena" }, { nombre: "RUIZ MENA" }, oc), false);
   assert.equal(N.pideRelectura({ nombres: "RUIZA" }, { nombre: "RUIZ" }, oc), true);
+  /* un guion o un apóstrofo son parte del nombre, como antes */
+  assert.equal(N.pideRelectura({ nombres: "ruiz-mena" }, { nombre: "RUIZ-MENA" }, oc), false);
+  assert.equal(N.pideRelectura({ nombres: "RUIZ MENA" }, { nombre: "RUIZ-MENA" }, oc), true);
+  assert.equal(N.pideRelectura({ nombres: "D'Angelo" }, { nombre: "D'ANGELO" }, oc), false);
   /* al volver a usarlos el caso ya tiene apellidos: no se pide otra vez */
   appEntry.seq = 2;
   assert.equal(N.cuentaDelCaso(f, files, null), null);

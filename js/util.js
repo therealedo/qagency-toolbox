@@ -458,8 +458,9 @@
      mientras hay un lote en curso se hace una sola vez, cuando termina el de
      afuera, y otra vez si durante esa vuelta se vuelve a pedir, hasta `tope`
      vueltas seguidas: después se avisa con alTope(vueltas) y no se insiste.
-     Fuera de un lote, pedir() lo hace ya. Un error no deja nada pedido para
-     el lote siguiente. */
+     Fuera de un lote, pedir() lo hace ya. Lo pedido antes de un error en el
+     lote se hace igual al terminar, y el error sigue (si la vuelta también
+     falla, sale el primero); un error en la vuelta no deja nada pedido. */
   function aplazable(trabajo, tope, alTope) {
     var depth = 0, pending = false;
     function drain() {
@@ -474,13 +475,13 @@
       } catch (e) { pending = false; throw e; }
     }
     function lote(fn) {
-      var ok = false, out;
+      var failed = false, error, out;
       depth++;
-      try { out = fn(); ok = true; } finally {
-        depth--;
-        if (!depth && !ok) { pending = false; }
+      try { out = fn(); } catch (e) { failed = true; error = e; } finally { depth--; }
+      if (!depth) {
+        try { drain(); } catch (e) { if (!failed) { throw e; } }
       }
-      if (!depth) { drain(); }
+      if (failed) { throw error; }
       return out;
     }
     return {
