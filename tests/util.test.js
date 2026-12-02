@@ -257,9 +257,10 @@ test("aplazable: lo pedido durante la vuelta aplazada se hace en otra; con el to
   const q = U.aplazable(() => { vueltas++; if (mas-- > 0) { q.lote(() => q.pedir()); } }, 5);
   q.lote(() => q.pedir());
   assert.equal(vueltas, 3);
-  /* siempre lo vuelve a pedir: se para en el tope y lo dice */
+  /* lo vuelve a pedir en cada vuelta (aquí hasta 50, para que sin tope la
+     prueba falle en vez de no terminar): se para en el tope y lo dice */
   let avisos = [], n = 0;
-  const loco = U.aplazable(() => { n++; loco.pedir(); }, 3, (k) => avisos.push(k));
+  const loco = U.aplazable(() => { n++; if (n < 50) { loco.pedir(); } }, 3, (k) => avisos.push(k));
   loco.lote(() => loco.pedir());
   assert.equal(n, 3);
   assert.deepEqual(avisos, [3]);
@@ -275,6 +276,12 @@ test("aplazable: fuera de un lote, pedir lo hace ya; un error no deja nada pendi
   q.pedir();
   assert.equal(n, 1);
   assert.equal(q.ocupado(), false);
+  /* hecho ya, igual es una vuelta: está ocupado, lo que pida espera y el tope vale */
+  const vistos = [];
+  const s = U.aplazable(() => { vistos.push(s.ocupado()); s.pedir(); vistos.push("pedido"); }, 2);
+  s.pedir();
+  assert.deepEqual(vistos, [true, "pedido", true, "pedido"]);
+  assert.equal(s.ocupado(), false);
   assert.throws(() => q.lote(() => { q.pedir(); throw new Error("x"); }), /x/);
   assert.equal(q.ocupado(), false);
   q.lote(() => {});

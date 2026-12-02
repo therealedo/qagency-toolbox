@@ -3441,7 +3441,10 @@
   /* quedaron menos pólizas: el recibo que no se sabía de cuál era se vuelve
      a ubicar (con una sola, va a esa) */
   function retryWhichPolicy() {
-    S.files.forEach(function (f) { if (f.held && !f.force && f.held.some(isWhichPolicy)) { useFile(f); } });
+    /* como un solo uso: lo que pida volver a usar todo espera al final */
+    relectura.lote(function () {
+      S.files.forEach(function (f) { if (f.held && !f.force && f.held.some(isWhichPolicy)) { useFile(f); } });
+    });
   }
   /* ¿tiene algo escrito? (para pedir confirmación antes de quitarla) */
   function policyHasValues(pid) {
