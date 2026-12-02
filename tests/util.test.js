@@ -226,3 +226,65 @@ test("archivo del equipo: lleva el código de firma de cada oficina (lo genera e
   assert.equal(U.teamFile(team, {}, { "soa-es": "5" }), U.teamFile(team, {}, { "soa-es": "5" }, {}));
   assert.equal(JSON.parse(U.teamFile(team, {}, {}, {})).signCodes, undefined);
 });
+
+/* Volver a usar todos los documentos no corre a la mitad de otro trabajo con
+   ellos: lo pedido durante un lote se hace cuando termina el de afuera, otra
+   vez si en esa vuelta se vuelve a pedir, con un tope. */
+test("aplazable: lo pedido durante un lote espera a que termine el de afuera, no corre a la mitad", () => {
+  const log = [];
+  const q = U.aplazable(() => log.push("todo"), 3);
+  q.lote(() => {
+    log.push("a");
+    q.lote(() => { log.push("b"); q.pedir(); log.push("b2"); });
+    /* el lote de adentro terminó y el de afuera sigue: todavía no */
+    log.push("a2");
+    assert.equal(q.ocupado(), true);
+  });
+  assert.deepEqual(log, ["a", "b", "b2", "a2", "todo"]);
+  assert.equal(q.ocupado(), false);
+  /* pedido varias veces en el mismo lote: una sola vuelta */
+  log.length = 0;
+  q.lote(() => { q.pedir(); q.pedir(); });
+  assert.deepEqual(log, ["todo"]);
+  /* sin pedirlo, nada */
+  log.length = 0;
+  assert.equal(q.lote(() => 7), 7);
+  assert.deepEqual(log, []);
+});
+
+test("aplazable: lo pedido durante la vuelta aplazada se hace en otra; con el tope se avisa y no se insiste", () => {
+  let vueltas = 0, mas = 2;
+  const q = U.aplazable(() => { vueltas++; if (mas-- > 0) { q.lote(() => q.pedir()); } }, 5);
+  q.lote(() => q.pedir());
+  assert.equal(vueltas, 3);
+  /* siempre lo vuelve a pedir: se para en el tope y lo dice */
+  let avisos = [], n = 0;
+  const loco = U.aplazable(() => { n++; loco.pedir(); }, 3, (k) => avisos.push(k));
+  loco.lote(() => loco.pedir());
+  assert.equal(n, 3);
+  assert.deepEqual(avisos, [3]);
+  /* lo pedido no se arrastra al lote siguiente */
+  n = 0;
+  loco.lote(() => {});
+  assert.equal(n, 0);
+});
+
+test("aplazable: fuera de un lote, pedir lo hace ya; un error no deja nada pendiente", () => {
+  let n = 0;
+  const q = U.aplazable(() => n++, 3);
+  q.pedir();
+  assert.equal(n, 1);
+  assert.equal(q.ocupado(), false);
+  assert.throws(() => q.lote(() => { q.pedir(); throw new Error("x"); }), /x/);
+  assert.equal(q.ocupado(), false);
+  q.lote(() => {});
+  assert.equal(n, 1);
+  /* un error en la vuelta aplazada tampoco */
+  let falla = true, m = 0;
+  const r = U.aplazable(() => { m++; r.pedir(); if (falla) { throw new Error("y"); } }, 3);
+  assert.throws(() => r.lote(() => r.pedir()), /y/);
+  assert.equal(r.ocupado(), false);
+  falla = false;
+  r.lote(() => {});
+  assert.equal(m, 1);
+});

@@ -453,6 +453,43 @@
     return (n === 1 ? "Falta 1 dato" : "Faltan " + n + " datos") + " antes de copiar";
   }
 
+  /* Un trabajo que no debe correr a la mitad de otro (volver a usar todos los
+     documentos de la nota). lote(fn) corre fn; lo que se pide con pedir()
+     mientras hay un lote en curso se hace una sola vez, cuando termina el de
+     afuera, y otra vez si durante esa vuelta se vuelve a pedir, hasta `tope`
+     vueltas seguidas: después se avisa con alTope(vueltas) y no se insiste.
+     Fuera de un lote, pedir() lo hace ya. Un error no deja nada pedido para
+     el lote siguiente. */
+  function aplazable(trabajo, tope, alTope) {
+    var depth = 0, pending = false;
+    function drain() {
+      var n = 0;
+      try {
+        while (pending) {
+          if (n >= tope) { pending = false; if (alTope) { alTope(n); } return; }
+          pending = false; n++;
+          depth++;
+          try { trabajo(); } finally { depth--; }
+        }
+      } catch (e) { pending = false; throw e; }
+    }
+    function lote(fn) {
+      var ok = false, out;
+      depth++;
+      try { out = fn(); ok = true; } finally {
+        depth--;
+        if (!depth && !ok) { pending = false; }
+      }
+      if (!depth) { drain(); }
+      return out;
+    }
+    return {
+      lote: lote,
+      pedir: function () { pending = true; if (!depth) { drain(); } },
+      ocupado: function () { return depth > 0; }
+    };
+  }
+
   var api = {
     pad2: pad2, fmtDate: fmtDate, today: today, parseDate: parseDate, parseBirth: parseBirth, parseDateWords: parseDateWords,
     findDate: findDate, toDateObj: toDateObj, addDays: addDays, addMonths: addMonths, taskDate: taskDate,
@@ -460,7 +497,7 @@
     stripAccents: stripAccents, collapse: collapse, titleCase: titleCase, initials: initials,
     splitName: splitName, parseList: parseList, escapeHtml: escapeHtml, MONTHS: MONTHS,
     parseTeam: parseTeam, teamFile: teamFile, newerVersion: newerVersion, launchCheck: launchCheck,
-    greeting: greeting, joinOr: joinOr, summaryLine: summaryLine, pendingLabel: pendingLabel
+    greeting: greeting, joinOr: joinOr, summaryLine: summaryLine, pendingLabel: pendingLabel, aplazable: aplazable
   };
   root.QA = root.QA || {};
   root.QA.util = api;
