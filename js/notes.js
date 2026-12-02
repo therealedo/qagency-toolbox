@@ -1609,14 +1609,19 @@
      y cobertura, salvo que el agente lo haya quitado. El primero es el
      titular cuando todavía no hay nombre en Zoho, salvo que el titular de la
      cuenta no sea ninguno de ellos (fuera: no aplica). */
-  function mergeMembers(f, names, fuera) {
-    var added = 0;
+  /* titular: el miembro que es el titular (titularMiembro) cuando el caso
+     todavía no tiene su nombre: se confirma el titular con él, no entra como
+     otra persona, y los demás entran todos (también el primero) */
+  function mergeMembers(f, names, fuera, titular) {
+    var added = 0, tit = (f.personas || []).filter(function (p) { return p.titular; })[0];
+    var porNombre = !!(titular && tit && words(personaLabel(f, tit)).length < 2);
     f.personas = f.personas || [];
     if (names.length) { f.hogarPdf = true; }
     names.forEach(function (n, idx) {
+      if (porNombre && words(n).join(" ") === words(titular).join(" ")) { confirmMember(tit, n); return; }
       var found = findMember(f, n);
       if (found) { confirmMember(found, n); return; }
-      if (idx === 0 && !val(f.nombres) && !fuera) { return; }
+      if (idx === 0 && !val(f.nombres) && !fuera && !porNombre) { return; }
       if (removedByAgent(f, n)) { return; }
       var nombre = upper(n);
       f.personas.push({ nombre: nombre, parentesco: "", taxes: true, cobertura: true, ingreso: "", estatus: "", dob: "", auto: true,
@@ -1634,14 +1639,38 @@
      de arriba no empieza como el del titular: entonces es su nombre de pila
      y el miembro es un hijo que se llama casi igual ("Jose Miguel" con Jose
      Perez). Si otra persona del hogar se llama igual, no se sabe quién es. */
-  function titularEnLista(f, names, cuenta) {
+  /* otros: los titulares de los otros documentos usados del caso ({ nombre,
+     personas: los nombres de su hogar }). Valen cuando el caso todavía no
+     tiene el nombre completo del titular (My Plans soltado primero, al
+     volver a usar los documentos): uno solo de los miembros, y que ese
+     documento no traiga a otra persona con el mismo nombre (un hijo). */
+  /* Devuelve el miembro que es el titular, como lo escribe la página, o "". */
+  function titularMiembro(f, names, cuenta, otros) {
     var list = f.personas || [], tit = list.filter(function (p) { return p.titular; })[0];
     var name = tit ? words(personaLabel(f, tit)) : [], head = words(cuenta);
-    if (name.length < 2 || (head.length && head[0] === name[0])) { return false; }
+    function keyOf(s) { return words(s).join(" "); }
+    var keys = (names || []).map(keyOf);
+    if (name.length < 2) {
+      /* todos los documentos tienen que ser del mismo titular: con el App
+         Summary propio del cónyuge o de un hijo (miembros) y el del titular
+         (fuera del plan), no se sabe cuál es */
+      var all = [], twins = false;
+      (otros || []).forEach(function (o) {
+        var k = keyOf(o.nombre);
+        if (words(o.nombre).length < 2) { return; }
+        if ((o.personas || []).filter(function (n) { return keyOf(n) === k; }).length > 1) { twins = true; }
+        if (all.indexOf(k) < 0) { all.push(k); }
+      });
+      if (all.length !== 1 || twins || keys.indexOf(all[0]) < 0) { return ""; }
+      name = all[0].split(" ");
+    }
+    if (head.length && head[0] === name[0]) { return ""; }
     var key = name.join(" ");
-    if (list.some(function (p) { return !p.titular && words(p.nombre).join(" ") === key; })) { return false; }
-    return (names || []).some(function (n) { return words(n).join(" ") === key; });
+    if (list.some(function (p) { return !p.titular && keyOf(p.nombre) === key; })) { return ""; }
+    var i = keys.indexOf(key);
+    return i < 0 ? "" : names[i];
   }
+  function titularEnLista(f, names, cuenta, otros) { return !!titularMiembro(f, names, cuenta, otros); }
 
   /* Personas del hogar de un documento (App Summary, el ingreso y DOB del
      titular de otros): cada una recibe lo que el documento dice de ella
@@ -3148,6 +3177,22 @@
     return !(dc && dd && dc === dd);
   }
 
+  /* El caso solo tiene el nombre de arriba de un My Plans & Programs que no
+     es el de pila de ningún miembro (cuenta: { nombre, miembros, soloPila }),
+     y puede ser un apellido de la familia ("Ruiz     Menu"). El documento es
+     del caso si ese nombre es uno de sus apellidos y su titular, o alguien
+     de su hogar, es uno de los miembros, escrito igual. No con la página de
+     una cancelación, que solo trae nombres de pila. */
+  function delHogarDeCuenta(cuenta, d) {
+    if (!cuenta || cuenta.soloPila) { return false; }
+    var head = nameWords(cuenta.nombre), sur = nameWords(d.apellidos);
+    if (!head.length || !head.every(function (w) { return sur.indexOf(w) >= 0; })) { return false; }
+    function keyOf(s) { return words(s).join(" "); }
+    var keys = (cuenta.miembros || []).map(keyOf).filter(function (k) { return k.indexOf(" ") > 0; });
+    var gente = [val(d.nombres) + " " + val(d.apellidos)].concat((d.personas || []).map(function (p) { return p.nombre; }));
+    return gente.some(function (n) { return keys.indexOf(keyOf(n)) >= 0; });
+  }
+
   var DOC_IDS = [["confirmacion", "otro App ID"], ["appId", "otro número de aplicación"], ["poliza", "otra póliza"]];
 
   /* seen: la compañía con que se leyó antes un recibo (que no tiene línea
@@ -3159,6 +3204,7 @@
     if (res && res.type === "pay" && !val(d.compania) && val(seen)) { d = Object.assign({}, d, { compania: val(seen) }); }
     var apCase = nameWords(f.apellidos), apDoc = nameWords(d.apellidos);
     var other = apCase.length && apDoc.length ? disjoint(apCase, apDoc) : disjoint(nameWords(f.nombres), nameWords(d.nombres));
+    if (other && !apCase.length && delHogarDeCuenta(f.cuenta, d)) { other = false; }
     /* My Plans & Programs de un titular que no aplica: trae solo su nombre de
        pila (arriba) y los miembros. Es otro cliente si ni ese nombre es el
        del caso ni ningún miembro tiene sus apellidos (el caso puede estar a
@@ -3311,7 +3357,7 @@
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
     personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, networkDocs: networkDocs, docKey: docKey,
-    mergeDocs: mergeDocs, relinkDocs: relinkDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, titularEnLista: titularEnLista, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
+    mergeDocs: mergeDocs, relinkDocs: relinkDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, titularEnLista: titularEnLista, titularMiembro: titularMiembro, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
     sobMatches: sobMatches, sobPick: sobPick, sobIdsIn: sobIdsIn,
