@@ -3193,6 +3193,52 @@
     return gente.some(function (n) { return keys.indexOf(keyOf(n)) >= 0; });
   }
 
+  /* Documentos de la nota (files) que cuentan al usar otro (except): los
+     usados, no los apartados ni los usados con «Usar igual» */
+  function usadoDelCaso(x, except) { return x !== except && !x.held && !x.force && !!x.seq && !!x.res && !!x.res.fields; }
+  function sameKey(a, b) { return words(a).join(" ") === words(b).join(" "); }
+
+  /* El caso de Obamacare solo tiene el nombre de arriba de un My Plans &
+     Programs usado que no es el de pila de ningún miembro (titularCuenta),
+     sin apellidos: ese nombre y los miembros de la página, para
+     delHogarDeCuenta. Si no, null. */
+  function cuentaDelCaso(f, files, except) {
+    if (val(f.apellidos) || !val(f.nombres)) { return null; }
+    var page = (files || []).filter(function (x) {
+      if (!usadoDelCaso(x, except) || x.res.type !== "oc_plans") { return false; }
+      var d = x.res.fields;
+      return !!val(d.titularCuenta) && sameKey(d.titularCuenta, f.nombres);
+    })[0];
+    if (!page) { return null; }
+    var d = page.res.fields;
+    return { nombre: d.titularCuenta, miembros: U.parseList(d.miembros), soloPila: !!d.soloPila };
+  }
+
+  /* Los titulares de los otros documentos usados del caso que traen su
+     nombre completo (el App Summary, la carta de elegibilidad), con la gente
+     de su hogar, para titularMiembro */
+  function titularesDocs(files, except) {
+    var out = [];
+    (files || []).forEach(function (x) {
+      if (!usadoDelCaso(x, except) || (x.res.type !== "oc_app" && x.res.type !== "oc_elig")) { return; }
+      var d = x.res.fields;
+      if (!val(d.nombres) || !val(d.apellidos)) { return; }
+      out.push({ nombre: val(d.nombres + " " + d.apellidos), personas: (d.personas || []).map(function (p) { return p.nombre; }) });
+    });
+    return out;
+  }
+
+  /* Usado un documento, ¿hay que volver a usar todos? Sí cuando el caso
+     solo tenía el nombre de arriba de My Plans (cuenta, de cuentaDelCaso) y
+     el documento le trajo otro, el del titular: así My Plans sabe si el
+     titular es uno de sus miembros, como cuando ese documento se suelta
+     antes. No mientras ya se vuelven a usar (ctx.reapplying), ni fuera de
+     Obamacare (ctx.line). */
+  function pideRelectura(f, cuenta, ctx) {
+    ctx = ctx || {};
+    return !ctx.reapplying && ctx.line === "oc" && !!cuenta && !sameKey(f.nombres, cuenta.nombre);
+  }
+
   var DOC_IDS = [["confirmacion", "otro App ID"], ["appId", "otro número de aplicación"], ["poliza", "otra póliza"]];
 
   /* seen: la compañía con que se leyó antes un recibo (que no tiene línea
@@ -3357,7 +3403,7 @@
     productOf: productOf, carrierShort: carrierShort, carrierName: carrierName, carrierOptions: carrierOptions,
     carrierChoice: carrierChoice, carrierFromChoice: carrierFromChoice, CARRIER_OTHER: CARRIER_OTHER, memberDelta: memberDelta, zohoName: zohoName, clientInitials: clientInitials,
     personas: personas, docsOf: docsOf, pendingDocs: pendingDocs, planesOf: planesOf, networkOf: networkOf, networkDocs: networkDocs, docKey: docKey,
-    mergeDocs: mergeDocs, relinkDocs: relinkDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, titularEnLista: titularEnLista, titularMiembro: titularMiembro, mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
+    mergeDocs: mergeDocs, relinkDocs: relinkDocs, rowSource: rowSource, discarded: discarded, discardRow: discardRow, mergeMembers: mergeMembers, titularEnLista: titularEnLista, titularMiembro: titularMiembro, cuentaDelCaso: cuentaDelCaso, titularesDocs: titularesDocs, pideRelectura: pideRelectura,mergeHousehold: mergeHousehold, mergeReferidos: mergeReferidos, samePerson: samePerson, moveDocKey: moveDocKey, savableFiles: savableFiles, docAgent: docAgent,
     enTaxes: enTaxes, conCobertura: conCobertura, ingresoHogar: ingresoHogar, ingresoSinContar: ingresoSinContar, limiteDeclarar: limiteDeclarar, moneyShort: moneyShort,
     attachmentFiles: attachmentFiles, quotedNames: quotedNames, fplFor: fplFor, csrSuggest: csrSuggest, planHios: planHios,
     sobMatches: sobMatches, sobPick: sobPick, sobIdsIn: sobIdsIn,

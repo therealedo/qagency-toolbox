@@ -2830,6 +2830,96 @@ test("mergeMembers: el titular reconocido entre los miembros con el caso sin nom
   assert.deepEqual(k.personas.slice(1).map((p) => p.nombre), ["HECTOR RUIZ MENA", "LUCIA MARIA RUIZ SOTO"]);
 });
 
+/* Lo que app.js decide al usar un documento en ese orden: de qué My Plans es
+   el nombre del caso (cuentaDelCaso), cuándo hay que volver a usar todos
+   (pideRelectura) y qué titulares traen los otros documentos (titularesDocs).
+   Encadenado con los documentos de prueba, como en la app. */
+test("relectura: My Plans con un apellido arriba usado primero; el App Summary del titular pide volver a usar todos, una vez", () => {
+  const plansRes = X.extract(plansFixture("OC My Plans & Programs Surname Header"), "document.pdf", "oc");
+  const appRes = X.extract(plansFixture("OC App Summary Long Name"), "document.pdf", "oc");
+  const page = { seq: 1, res: plansRes }, appEntry = { res: appRes };
+  const files = [page, appEntry];
+  const f = { nombres: plansRes.fields.titularCuenta, apellidos: "", personas: [{ titular: true }] };
+  /* al usar el App Summary: el nombre del caso es el de arriba de My Plans */
+  const cuenta = N.cuentaDelCaso(f, files, appEntry);
+  assert.deepEqual(cuenta, { nombre: "RUIZ", miembros: ["PAOLA SOTO LARA", "HECTOR RUIZ MENA", "LUCIA MARIA RUIZ SOTO"], soloPila: false });
+  assert.deepEqual(N.docConflicts(Object.assign({}, f, { cuenta }), "oc", appRes), []);
+  const oc = { line: "oc", reapplying: false };
+  /* antes de usarlo el nombre sigue siendo el de arriba: nada que volver a usar */
+  assert.equal(N.pideRelectura(f, cuenta, oc), false);
+  /* usado, el caso tiene el nombre del titular: hay que volver a usar todos */
+  Object.assign(f, { nombres: appRes.fields.nombres, apellidos: appRes.fields.apellidos });
+  assert.equal(N.pideRelectura(f, cuenta, oc), true);
+  /* no mientras ya se vuelven a usar, ni en otra pestaña, ni sin My Plans */
+  assert.equal(N.pideRelectura(f, cuenta, { line: "oc", reapplying: true }), false);
+  assert.equal(N.pideRelectura(f, cuenta, { line: "mc", reapplying: false }), false);
+  assert.equal(N.pideRelectura(f, null, oc), false);
+  /* los acentos, los espacios y las mayúsculas no cuentan al comparar con el de arriba */
+  assert.equal(N.pideRelectura({ nombres: " ruíz " }, { nombre: "RUIZ" }, oc), false);
+  assert.equal(N.pideRelectura({ nombres: "Ruiz  Mena" }, { nombre: "RUIZ MENA" }, oc), false);
+  assert.equal(N.pideRelectura({ nombres: "RUIZA" }, { nombre: "RUIZ" }, oc), true);
+  /* un guion o un apóstrofo son parte del nombre, como antes */
+  assert.equal(N.pideRelectura({ nombres: "ruiz-mena" }, { nombre: "RUIZ-MENA" }, oc), false);
+  assert.equal(N.pideRelectura({ nombres: "RUIZ MENA" }, { nombre: "RUIZ-MENA" }, oc), true);
+  assert.equal(N.pideRelectura({ nombres: "D'Angelo" }, { nombre: "D'ANGELO" }, oc), false);
+  /* al volver a usarlos el caso ya tiene apellidos: no se pide otra vez */
+  appEntry.seq = 2;
+  assert.equal(N.cuentaDelCaso(f, files, null), null);
+  /* y al volver a usar My Plans, el titular es el del App Summary */
+  const otros = N.titularesDocs(files, page);
+  assert.deepEqual(otros, [{ nombre: "HECTOR RUIZ MENA", personas: ["HECTOR RUIZ MENA", "LUCIA MARIA RUIZ SOTO", "PAOLA SOTO LARA", "VALERIA DE LA PAZ RUIZ SOTO"] }]);
+  const fresh = { nombres: "RUIZ", apellidos: "", personas: [{ titular: true }] };
+  assert.equal(N.titularMiembro(fresh, cuenta.miembros, plansRes.fields.titularCuenta, otros), "HECTOR RUIZ MENA");
+});
+
+test("cuentaDelCaso y titularesDocs: solo con documentos usados de la nota", () => {
+  const plans = (extra, fields) => Object.assign({ seq: 1, res: { type: "oc_plans", fields: Object.assign({ titularCuenta: "Ruiz", miembros: "ANA RUIZ PAZ\nLUIS RUIZ PAZ" }, fields) } }, extra);
+  const caso = { nombres: "RUIZ", apellidos: "", personas: [{ titular: true }] };
+  assert.deepEqual(N.cuentaDelCaso(caso, [plans()], null), { nombre: "Ruiz", miembros: ["ANA RUIZ PAZ", "LUIS RUIZ PAZ"], soloPila: false });
+  assert.equal(N.cuentaDelCaso(caso, [plans({}, { soloPila: true })], null).soloPila, true);
+  /* apartado, usado con «Usar igual», sin usar todavía o el que se está usando: no */
+  assert.equal(N.cuentaDelCaso(caso, [plans({ held: ["otro cliente"] })], null), null);
+  assert.equal(N.cuentaDelCaso(caso, [plans({ force: true })], null), null);
+  assert.equal(N.cuentaDelCaso(caso, [plans({ seq: 0 })], null), null);
+  const p = plans();
+  assert.equal(N.cuentaDelCaso(caso, [p], p), null);
+  /* el nombre de arriba no es el del caso, o el caso ya tiene apellidos o no tiene nombre */
+  assert.equal(N.cuentaDelCaso(caso, [plans({}, { titularCuenta: "CARLA" })], null), null);
+  assert.equal(N.cuentaDelCaso({ nombres: "RUIZ", apellidos: "PAZ" }, [plans()], null), null);
+  assert.equal(N.cuentaDelCaso({ nombres: "", apellidos: "" }, [plans()], null), null);
+  /* los acentos y los espacios no cuentan */
+  assert.ok(N.cuentaDelCaso({ nombres: " ruíz ", apellidos: "" }, [plans()], null));
+
+  const app = (extra, fields) => Object.assign({ seq: 2, res: { type: "oc_app", fields: Object.assign({ nombres: "Ana", apellidos: "Ruiz  Paz", personas: [{ nombre: "ANA RUIZ PAZ" }] }, fields) } }, extra);
+  assert.deepEqual(N.titularesDocs([app()], null), [{ nombre: "Ana Ruiz Paz", personas: ["ANA RUIZ PAZ"] }]);
+  assert.deepEqual(N.titularesDocs([app({ res: { type: "oc_elig", fields: { nombres: "LUIS", apellidos: "RUIZ PAZ" } } })], null), [{ nombre: "LUIS RUIZ PAZ", personas: [] }]);
+  const a = app();
+  [app({ held: ["otro cliente"] }), app({ force: true }), app({ seq: 0 }), app({}, { apellidos: "" }), app({}, { nombres: " " }),app({ res: { type: "oc_plans", fields: { nombres: "ANA", apellidos: "RUIZ" } } }), app({ res: { type: "oc_app" } })]
+    .forEach((x) => assert.deepEqual(N.titularesDocs([x], null), []));
+  assert.deepEqual(N.titularesDocs([a], a), []);
+});
+
+/* app.js es la página y ninguna prueba lo ejecuta: aquí se fija cómo usa lo
+   de arriba, para que volver al código de antes (volver a usar todo a la
+   mitad de otro uso, o una sola vuelta) haga fallar las pruebas */
+test("relectura en app.js: usar y volver a usar los documentos pasan por un mismo lote; el documento solo lo pide", () => {
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "js", "app.js"), "utf8").replace(/\r/g, "");
+  const count = (s) => app.split(s).length - 1;
+  const tope = app.match(/var relectura = U\.aplazable\(function \(\) \{ redoDocsOnce\(null\); \}, (\d+),/);
+  assert.ok(tope && +tope[1] >= 2, "la vuelta aplazada vuelve a usar todo, más de una vez si se pide");
+  assert.match(app, /function useFile\(entry\) \{ relectura\.lote\(function \(\) \{ useFileOnce\(entry\); \}\); \}/);
+  assert.match(app, /function redoDocs\(entry\) \{ relectura\.lote\(function \(\) \{ redoDocsOnce\(entry\); \}\); \}/);
+  /* nadie se salta el lote: los de adentro solo se llaman desde ahí */
+  assert.equal(count("useFileOnce("), 2);
+  assert.equal(count("redoDocsOnce("), 3);
+  /* el documento pide volver a usar todo y termina ahí, sin revisar más */
+  assert.match(app, /if \(N\.pideRelectura\(S\.f, who\.cuenta, \{ line: S\.line, reapplying: S\.reapplying \}\)\) \{ relectura\.pedir\(\); return; \}/);
+  assert.match(app, /who\.cuenta = N\.cuentaDelCaso\(S\.f, S\.files, entry\)/);
+  assert.match(app, /N\.titularMiembro\(S\.f, miembros, special\.titularCuenta, N\.titularesDocs\(S\.files, null\)\)/);
+  /* el que repasa los apartados de Suplementario también es un solo uso */
+  assert.match(app, /function retryWhichPolicy\(\) \{[^}]*relectura\.lote\(function \(\) \{\n\s*S\.files\.forEach/);
+});
+
 test("cobertura detenida: la madre, dueña de la cuenta, no se cancela; una línea por hijo y sus archivos", () => {
   const fields = X.extract(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "OC My Plans & Programs Stopped Coverage.txt"), "utf8"), "document.pdf", "oc").fields;
   const f = { nombres: fields.titularCuenta, apellidos: "", personas: [{ titular: true, taxes: true, cobertura: false }] };
