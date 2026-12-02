@@ -1686,7 +1686,19 @@
     var m = s.match(/(^|[\s:<(])([A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?=$|[\s>),;])/);
     if (m) { return m[2].toLowerCase(); }
     m = s.match(OCR_AT);
-    return m ? m[2] + "@" + m[3] : "";
+    if (m) { return m[2] + "@" + m[3]; }
+    return bareEmail(String(t || "").split(/\s{2,}|\t/)[0].split(" "));
+  }
+  /* O el OCR pierde la "@" del todo y deja un espacio ("ana.ruiz7 gmail.com").
+     Solo si no hay otro email en el valor, al principio, con un correo
+     conocido entero, y si lo de delante parece un usuario de correo: en
+     minúsculas, con un número, ".", "_", "+" o "-" en medio. Una palabra
+     suelta ("no", "my", "personal") es una frase, no un email. */
+  var BARE_WEBMAIL = new RegExp("^(" + WEBMAIL + ")(?=$|[>),;])");
+  var BARE_LOCAL = /^(?=.*[a-z])(?=.*[0-9._+-])[a-z0-9][a-z0-9._%+-]*[a-z0-9]$/;
+  function bareEmail(p) {
+    var d = p.length > 1 && BARE_LOCAL.test(p[0]) && p[1].match(BARE_WEBMAIL);
+    return d ? p[0] + "@" + d[1] : "";
   }
 
   /* "Mobile: (305) 555-0147", "305.555.0147", "+1 305-555-0147" -> "(305) 555-0147" */
