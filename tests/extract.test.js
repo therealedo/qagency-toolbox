@@ -1071,6 +1071,33 @@ test("App Summary leído con OCR: un email partido justo antes de la @ se une", 
   });
 });
 
+/* o el OCR pierde la "@" del todo y deja un espacio ("ana.ruiz7 gmail.com") */
+test("App Summary leído con OCR: un email sin la @ delante de un correo conocido se une", () => {
+  const withEmail = (e) => X.extract(fixture("OC App Summary OCR").replace("«abcde   Cexample.com", e), "a.pdf", "oc").fields.clienteEmail;
+  assert.equal(withEmail("lauraramos2001 yahoo.com"), "lauraramos2001@yahoo.com");
+  assert.equal(withEmail("laura.ramos gmail.com"), "laura.ramos@gmail.com");
+  assert.equal(withEmail("laura_r hotmail.com (home)"), "laura_r@hotmail.com");
+  /* solo al principio, con un correo conocido entero, y lo de delante tiene
+     forma de usuario (un número, ".", "_", "+" o "-"); una palabra suelta, un
+     rótulo, un apellido, un número o otro dominio no */
+  ["at gmail.com", "to yahoo.com", "email gmail.com", "no gmail.com", "my gmail.com", "su gmail.com", "personal gmail.com",
+    "none gmail.com", "e.g. gmail.com", "lauraramos gmail.com", "Primary gmail.com", "Laura7 gmail.com", "laura ramos7 gmail.com",
+    "305 gmail.com", "laura.ramos7. gmail.com", "lauraramos7 example.com", "lauraramos7 gmail.co m", "lauraramos7 yahoo.com.m",
+    "lauraramos7 gmail.comx", "Laura   ramos7 gmail.com"]
+    .forEach((t) => assert.equal(withEmail(t), undefined, t));
+  /* un email bien leído en el mismo valor gana */
+  assert.equal(withEmail("ana gmail.com   lauraramos7@gmail.com"), "lauraramos7@gmail.com");
+  assert.equal(withEmail("ana7 yahoo.com lauraramos7@gmail.com"), "lauraramos7@gmail.com");
+  /* la cola de un email partido en otra celda no se llena */
+  ["lau   raramos7 gmail.com", "lau\traramos7 gmail.com"].forEach((t) => {
+    assert.equal(withEmail(t), undefined, t);
+    assert.equal(withEmail(t + "\nEmail: lauraramos7@gmail.com"), "lauraramos7@gmail.com", t);
+  });
+  /* uno bien leído, o con la @ leída como letra, sigue igual */
+  assert.equal(withEmail("lauraramos7@gmail.com"), "lauraramos7@gmail.com");
+  assert.equal(withEmail("lauraramos7 Ogmail.com"), "lauraramos7@gmail.com");
+});
+
 test("App Summary: el número gratuito del Mercado no es el teléfono del cliente", () => {
   const r = X.extract("HealthCare.gov\nReview your application\nApplication ID: 4412345678\nFull name\nBeatriz Diaz\n" +
     "Phone\n1-800-318-2596\n", "App Summary.pdf", "oc");
