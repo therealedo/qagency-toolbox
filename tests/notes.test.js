@@ -2734,6 +2734,102 @@ test("titularEnLista: un hijo que se llama casi como el titular fuera del plan n
   assert.equal(N.titularEnLista(tit("MARIA", "PEREZ"), ["MARIA", "CELIA"], "MARIA JOSE"), false);
 });
 
+/* My Plans & Programs con un apellido arriba ("Ruiz     Menu") soltado
+   primero en una nota vacía: el caso queda con ese nombre. El App Summary
+   del titular (Hector Ruiz Mena, uno de los miembros) es del caso: el
+   apellido de arriba es uno de los suyos y él, o alguien de su hogar, está
+   en el plan. */
+const plansFixture = (name) => require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", name + ".txt"), "utf8");
+test("otro cliente: My Plans con un apellido arriba soltado primero; el App Summary del titular es del caso", () => {
+  const plans = X.extract(plansFixture("OC My Plans & Programs Surname Header"), "document.pdf", "oc").fields;
+  const app = X.extract(plansFixture("OC App Summary Long Name"), "document.pdf", "oc");
+  const cuenta = { nombre: plans.titularCuenta, miembros: plans.miembros.split("\n") };
+  const caso = (c) => ({ nombres: c.nombre, apellidos: "", personas: [{ titular: true }], cuenta: c });
+  assert.deepEqual(N.docConflicts(caso(cuenta), "oc", app), []);
+  /* sin saber que ese nombre es el de arriba de My Plans, como antes */
+  assert.deepEqual(N.docConflicts({ nombres: "RUIZ", apellidos: "" }, "oc", app), ["otro cliente (HECTOR RUIZ MENA, el caso es de RUIZ)"]);
+  /* el titular fuera del plan, con sus hijos en él (los trae en su hogar) */
+  const hijos = { nombre: "RUIZ", miembros: ["LUCIA MARIA RUIZ SOTO", "VALERIA DE LA PAZ RUIZ SOTO"] };
+  assert.deepEqual(N.docConflicts(caso(hijos), "oc", app), []);
+  /* ni él ni nadie de su hogar está en el plan: otra familia RUIZ */
+  const otra = { nombre: "RUIZ", miembros: ["ANA RUIZ PAZ", "LUIS RUIZ PAZ"] };
+  assert.deepEqual(N.docConflicts(caso(otra), "oc", app), ["otro cliente (HECTOR RUIZ MENA, el caso es de RUIZ)"]);
+  /* arriba un nombre de pila (Carla, fuera del plan): el App Summary de su hijo sigue apartado */
+  const carla = { nombre: "CARLA", miembros: ["LEO RIVAS", "MIA RIVAS"] };
+  const leo = { line: "oc", type: "oc_app", fields: { nombres: "LEO", apellidos: "RIVAS", personas: [{ nombre: "LEO RIVAS" }, { nombre: "MIA RIVAS" }] } };
+  assert.deepEqual(N.docConflicts(caso(carla), "oc", leo), ["otro cliente (LEO RIVAS, el caso es de CARLA)"]);
+  /* otra familia GARCIA: el apellido de arriba es suyo, pero nadie está en el plan */
+  const garcia = { nombre: "GARCIA", miembros: ["ANA GARCIA PAZ", "LUIS GARCIA PAZ"] };
+  const pedro = { line: "oc", type: "oc_app", fields: { nombres: "PEDRO", apellidos: "GARCIA LOPEZ", personas: [{ nombre: "PEDRO GARCIA LOPEZ" }, { nombre: "SOFIA GARCIA REY" }] } };
+  assert.deepEqual(N.docConflicts(caso(garcia), "oc", pedro), ["otro cliente (PEDRO GARCIA LOPEZ, el caso es de GARCIA)"]);
+  /* una página de cancelación solo trae nombres de pila: como antes */
+  assert.deepEqual(N.docConflicts(caso(Object.assign({ soloPila: true }, cuenta)), "oc", app), ["otro cliente (HECTOR RUIZ MENA, el caso es de RUIZ)"]);
+});
+
+/* El mismo orden, ya con el App Summary usado: al volver a usar My Plans
+   (primero, con el caso todavía sin nombre) el titular se reconoce por el
+   nombre completo que trae el App Summary. */
+test("titularEnLista: con el caso sin nombre, el titular de otro documento del caso es uno de los miembros", () => {
+  const members = ["PAOLA SOTO LARA", "Hector Ruiz Mena", "LUCIA MARIA RUIZ SOTO"];
+  const nadie = () => ({ nombres: "", apellidos: "", personas: [{ titular: true, taxes: true, cobertura: true }] });
+  const app = (nombre, gente) => ({ nombre, personas: gente || [nombre, "LUCIA MARIA RUIZ SOTO", "PAOLA SOTO LARA"] });
+  assert.equal(N.titularEnLista(nadie(), members, "RUIZ", [app("HECTOR RUIZ MENA")]), true);
+  assert.equal(N.titularMiembro(nadie(), members, "RUIZ", [app("HECTOR RUIZ MENA")]), "Hector Ruiz Mena");
+  /* con el nombre de arriba como único nombre del caso, igual */
+  assert.equal(N.titularEnLista({ nombres: "RUIZ", apellidos: "", personas: [{ titular: true }] }, members, "RUIZ", [app("HECTOR RUIZ MENA")]), true);
+  /* sin documentos con su nombre, como antes */
+  assert.equal(N.titularEnLista(nadie(), members, "RUIZ", []), false);
+  /* arriba su nombre de pila: el miembro es un hijo que se llama casi igual */
+  assert.equal(N.titularEnLista(nadie(), ["JOSE PEREZ", "ANA PEREZ"], "JOSE MIGUEL", [app("JOSE PEREZ", ["JOSE PEREZ", "ANA PEREZ"])]), false);
+  /* el App Summary trae a un hijo con el mismo nombre: el miembro es él */
+  assert.equal(N.titularEnLista(nadie(), ["JOSE PEREZ", "ANA PEREZ"], "PEREZ", [app("JOSE PEREZ", ["JOSE PEREZ", "JOSE PEREZ", "ANA PEREZ"])]), false);
+  /* dos documentos con dos titulares distintos que son miembros: no se sabe */
+  assert.equal(N.titularEnLista(nadie(), members, "RUIZ", [app("HECTOR RUIZ MENA"), app("PAOLA SOTO LARA", ["PAOLA SOTO LARA", "HECTOR RUIZ MENA"])]), false);
+  /* el titular fuera del plan y el App Summary propio de su esposa, que sí es
+     miembro: no se sabe cuál es el titular, como antes */
+  const ruiz = ["PAOLA RUIZ SOTO", "LUCIA RUIZ SOTO"];
+  const suyo = app("HECTOR RUIZ MENA", ["HECTOR RUIZ MENA", "PAOLA RUIZ SOTO", "LUCIA RUIZ SOTO"]);
+  const deElla = app("PAOLA RUIZ SOTO", ["PAOLA RUIZ SOTO", "HECTOR RUIZ MENA", "LUCIA RUIZ SOTO"]);
+  assert.equal(N.titularEnLista(nadie(), ruiz, "RUIZ", [suyo, deElla]), false);
+  assert.equal(N.titularEnLista(nadie(), ruiz, "RUIZ", [deElla, suyo]), false);
+  /* el nombre del titular no es el de ningún miembro (la madre fuera del plan) */
+  assert.equal(N.titularEnLista(nadie(), ["ANA MARIA LOPEZ"], "MARIA", [app("MARIA LOPEZ", ["MARIA LOPEZ", "ANA MARIA LOPEZ"])]), false);
+  /* una página de cancelación solo trae nombres de pila */
+  assert.equal(N.titularEnLista(nadie(), ["HECTOR", "LUCIA"], "RUIZ", [app("HECTOR RUIZ MENA")]), false);
+  /* con el titular ya con nombre completo en el caso, vale ese (como antes) */
+  assert.equal(N.titularEnLista({ nombres: "HECTOR", apellidos: "RUIZ PAZ", personas: [{ titular: true }] }, members, "RUIZ", [app("HECTOR RUIZ MENA")]), false);
+});
+
+/* Con el titular reconocido entre los miembros y el caso todavía sin
+   nombre, ese miembro es el titular (no entra dos veces) y los demás entran
+   todos, también el primero de la lista. Después el App Summary llena el
+   hogar igual que si se hubiera soltado antes. */
+test("mergeMembers: el titular reconocido entre los miembros con el caso sin nombre; mismo hogar en los dos órdenes", () => {
+  const plans = X.extract(plansFixture("OC My Plans & Programs Surname Header"), "document.pdf", "oc").fields;
+  const app = X.extract(plansFixture("OC App Summary Long Name"), "document.pdf", "oc").fields;
+  const members = plans.miembros.split("\n");
+  const fresh = () => ({ nombres: "", apellidos: "", personas: [{ titular: true, taxes: true, cobertura: true }], quitados: [] });
+  const m = N.titularMiembro(fresh(), members, plans.titularCuenta, [{ nombre: app.nombres + " " + app.apellidos, personas: app.personas.map((p) => p.nombre) }]);
+  const g = fresh();
+  assert.equal(N.mergeMembers(g, members, false, m), 2);
+  assert.deepEqual(g.personas.map((p) => [p.titular ? "TITULAR" : p.nombre, p.cobertura]), [["TITULAR", true], ["PAOLA SOTO LARA", true], ["LUCIA MARIA RUIZ SOTO", true]]);
+  assert.equal(g.personas[0].orig.cobertura, true);
+  Object.assign(g, { nombres: app.nombres, apellidos: app.apellidos });
+  N.mergeHousehold(g, app.personas, 1);
+  /* el orden de antes: el App Summary primero */
+  const h = Object.assign(fresh(), { nombres: app.nombres, apellidos: app.apellidos });
+  N.mergeHousehold(h, app.personas, 1);
+  assert.equal(N.titularEnLista(h, members, plans.titularCuenta), true);
+  N.mergeMembers(h, members, false);
+  const hogar = (f) => f.personas.map((p) => [p.titular ? "TITULAR" : p.nombre, p.taxes, p.cobertura]).sort();
+  assert.deepEqual(hogar(g), hogar(h));
+  assert.equal(hogar(g).filter((p) => p[2]).length, 3);
+  /* sin titular reconocido, como antes: el primero es el titular */
+  const k = fresh();
+  assert.equal(N.mergeMembers(k, members, false), 2);
+  assert.deepEqual(k.personas.slice(1).map((p) => p.nombre), ["HECTOR RUIZ MENA", "LUCIA MARIA RUIZ SOTO"]);
+});
+
 test("cobertura detenida: la madre, dueña de la cuenta, no se cancela; una línea por hijo y sus archivos", () => {
   const fields = X.extract(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "OC My Plans & Programs Stopped Coverage.txt"), "utf8"), "document.pdf", "oc").fields;
   const f = { nombres: fields.titularCuenta, apellidos: "", personas: [{ titular: true, taxes: true, cobertura: false }] };

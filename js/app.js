@@ -3700,6 +3700,7 @@
     var who = pol && pol.pid !== S.pol.cur ? N.lineIdentity(S.f, { f: (polRecord(pol.pid) || { f: {} }).f })
       : target === S.line ? caseIdentity() : N.lineIdentity(S.f, S.stash[target]);
     who.conocidos = knownNames(entry);
+    if (target === "oc" && S.line === "oc") { who.cuenta = cuentaDelCaso(entry); }
     var why = entry.force ? [] : N.keepOtherClient(before, N.docConflicts(who, target, entry.res, entry.carrier), who);
     /* «Es otra póliza»: no es la de otro número ni la de otra compañía */
     if (pol && entry.pid === "new" && entry.pidBy === "agent") { why = why.filter(N.isOtherClient); }
@@ -3758,6 +3759,16 @@
         });
       }
     }
+    /* el caso solo tenía el nombre de arriba de un My Plans & Programs (un
+       apellido) y este documento trae el del titular: se vuelven a usar
+       todos, y así My Plans sabe si el titular es uno de sus miembros, como
+       cuando este documento se suelta antes */
+    if (!S.reapplying && who.cuenta && S.line === "oc" && sameUpper(S.f.nombres) !== sameUpper(who.cuenta.nombre)) {
+      /* dentro de otro redoDocs (al revisar los apartados del final) se
+         vuelve a usar todo cuando ese termina, no a la mitad */
+      if (rehaciendo) { otraVez = true; } else { redoDocs(null); }
+      return;
+    }
     /* llegó gente a Personas del hogar o a los documentos del caso: el
        documento del cónyuge o de un hijo soltado antes que el App Summary deja
        de parecer de otro cliente */
@@ -3765,6 +3776,36 @@
     /* una aplicación empezó o llenó una póliza: los recibos y tarjetas que
        se pusieron sin saber bien de cuál se vuelven a ubicar */
     if (!S.reapplying && pol && entry.res.type === "supp_app" && (created || pol.by === "new" || pol.by === "empty")) { recheckPolicies(entry); }
+  }
+  function sameUpper(s) { return U.stripAccents(U.collapse(s)).toUpperCase(); }
+
+  /* El caso de Obamacare solo tiene el nombre de arriba de un My Plans &
+     Programs usado que no es el de pila de ningún miembro (titularCuenta),
+     sin apellidos: ese nombre y los miembros de la página. */
+  function cuentaDelCaso(except) {
+    if (U.collapse(S.f.apellidos) || !U.collapse(S.f.nombres)) { return null; }
+    var page = S.files.filter(function (f) {
+      var d = f !== except && !f.held && !f.force && f.seq && f.res && f.res.type === "oc_plans" && f.res.fields;
+      return d && U.collapse(d.titularCuenta) && sameUpper(d.titularCuenta) === sameUpper(S.f.nombres);
+    })[0];
+    if (!page) { return null; }
+    var d = page.res.fields;
+    return { nombre: d.titularCuenta, miembros: U.parseList(d.miembros), soloPila: !!d.soloPila };
+  }
+
+  /* Los titulares de los otros documentos usados del caso que traen su
+     nombre completo (el App Summary, la carta de elegibilidad), con la gente
+     de su hogar */
+  function titularesDocs(except) {
+    var out = [];
+    S.files.forEach(function (f) {
+      if (f === except || f.held || f.force || !f.seq || !f.res || !f.res.fields) { return; }
+      if (f.res.type !== "oc_app" && f.res.type !== "oc_elig") { return; }
+      var d = f.res.fields;
+      if (!U.collapse(d.nombres) || !U.collapse(d.apellidos)) { return; }
+      out.push({ nombre: U.collapse(d.nombres + " " + d.apellidos), personas: (d.personas || []).map(function (p) { return p.nombre; }) });
+    });
+    return out;
   }
   function recheckOtherClients(except) {
     S.files.forEach(function (f) { if (f !== except && f.held && !f.force && f.held.some(N.isOtherClient)) { useFile(f); } });
@@ -3815,7 +3856,19 @@
      orden. entry: el que se quitó (null: solo se vuelven a usar, porque un
      documento cambió de póliza). Cada uno vuelve a su póliza y la que se ve
      no cambia. */
+  /* rehaciendo: cuántos redoDocs están en curso. Un documento que al final
+     pide volver a usar todo (otraVez, el My Plans con un apellido arriba) lo
+     hace una vez más cuando terminan, no a la mitad. */
+  var rehaciendo = 0, otraVez = false;
   function redoDocs(entry) {
+    rehaciendo++;
+    try { redoDocsOnce(entry); } finally { rehaciendo--; }
+    if (rehaciendo || !otraVez) { return; }
+    otraVez = false;
+    rehaciendo++;
+    try { redoDocsOnce(null); } finally { rehaciendo--; otraVez = false; }
+  }
+  function redoDocsOnce(entry) {
     var fresh = freshFields(), curBefore = S.pol.cur;
     Object.keys(S.auto).forEach(function (k) {
       if (S.auto[k] !== true) { return; }
@@ -3990,9 +4043,12 @@
     if (special.nombreCuenta && S.line === "oc" && !U.collapse(S.f.nombres)) { S.f.nombres = special.nombreCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
     /* el nombre de arriba puede no ser el de pila del titular ("Ruiz
        Menu", un apellido): si el titular del caso es uno de los miembros
-       (titularEnLista), está en el plan */
+       (titularEnLista), está en el plan. Con el caso todavía sin nombre (My
+       Plans soltado primero, al volver a usar los documentos) vale el
+       titular del App Summary o de la carta ya usados. */
     var miembros = special.miembros ? U.parseList(special.miembros) : [];
-    var fuera = !!special.titularCuenta && S.line === "oc" && !N.titularEnLista(S.f, miembros, special.titularCuenta);
+    var titularM = special.titularCuenta && S.line === "oc" ? N.titularMiembro(S.f, miembros, special.titularCuenta, titularesDocs(null)) : "";
+    var fuera = !!special.titularCuenta && S.line === "oc" && !titularM;
     if (fuera) {
       if (!U.collapse(S.f.nombres)) { S.f.nombres = special.titularCuenta; S.auto.nombres = true; S.rank.nombres = 0; applied++; }
       applied += N.mergeHousehold(S.f, [{ titular: true, cobertura: false }], rank);
@@ -4000,7 +4056,7 @@
     /* el titular como lo escribe My Plans & Programs: así se lo reconoce
        aunque sus apellidos no sean los de Zoho */
     if (special.titularPlan && S.line === "oc") { S.f.titularPlan = special.titularPlan; }
-    if (special.miembros && S.line !== "mc") { applied += N.mergeMembers(S.f, miembros, fuera); }
+    if (special.miembros && S.line !== "mc") { applied += N.mergeMembers(S.f, miembros, fuera, titularM); }
     if (special.grupos && S.line === "oc") {
       S.f.grupos = special.grupos.map(function (g) { return Object.assign({}, g, { miembros: (g.miembros || []).slice() }); });
       applied++;
