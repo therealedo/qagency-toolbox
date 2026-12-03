@@ -94,6 +94,30 @@ test("Eligibility Notice en español: «Antes del … envíe documentos para con
   assert.deepEqual(X.extract(text, "document.pdf", "oc").fields.docs, [{ cat: "citizenship", persona: "DIEGO RAMOS", fecha: "01/31/2027" }]);
 });
 
+/* lo que la tabla angosta no debe romper: el texto pegado (cada fila con
+   sus puntos en otra columna) sigue con un punto por persona = todos; una
+   fila sin punto final no se junta con la de abajo; una línea que sigue la
+   fila y empieza con "by" no es otra fila */
+test("Eligibility Notice: texto pegado, filas sin punto final y líneas que empiezan con «by»", () => {
+  const pegado = [
+    "Marketplace Eligibility Notice", "Application ID # 4412345678",
+    "Laura Ramos  Diego Ramos", "Applied for coverage.  •  •", "ACTION: Next steps",
+    "By February 20, 2027, submit documents to confirm citizenship. See Submitting Documents, attached.  •  •",
+    "Likely eligible for Medicaid based on this month's household income. We sent your information to your state agency.  •  •"
+  ].join("\n");
+  const r = X.extract(pegado, "document.pdf", "oc").fields;
+  assert.deepEqual(r.docs, [
+    { cat: "citizenship", persona: "LAURA RAMOS", fecha: "02/20/2027" }, { cat: "citizenship", persona: "DIEGO RAMOS", fecha: "02/20/2027" }]);
+  assert.deepEqual(r.referidos, [{ nombre: "LAURA RAMOS", programa: "Medicaid" }, { nombre: "DIEGO RAMOS", programa: "Medicaid" }]);
+  const sinPunto = fixture("OC Eligibility Notice Docs")
+    .replace("confirm citizenship. See Submitting\nDocuments, attached.", "confirm citizenship See Submitting\nDocuments attached")
+    .replace(/By February 15, 2023, submit documents to confirm household income\. See\nSubmitting Documents, attached\.( +•)/, "Report a change in household income to the Marketplace$1");
+  assert.deepEqual(X.extract(sinPunto, "document.pdf", "oc").fields.docs.map((d) => d.cat), ["citizenship", "citizenship"]);
+  const by = fixture("OC Eligibility Notice Narrow ES").replace("Antes del 9 de marzo de 2027,\npresente documentos para\nconfirmar estatus migratorio\n",
+    "Antes del 9 de marzo de 2027,\npresente documentos para\nconfirmar estatus migratorio\nby the applicant\n");
+  assert.deepEqual(X.extract(by, "document.pdf", "oc").fields.docs.map((d) => d.persona), ["GLORIA", "TOMAS"]);
+});
+
 test("Eligibility Notice pegado sin columnas: sin saber de quién es, la persona queda vacía", () => {
   const text = [
     "Marketplace Eligibility Notice", "Application ID # 4412345678",
@@ -435,6 +459,15 @@ const SUPP_DOCS = {
     prima: "$12.89", efectiva: "01/01/2027", beneficiario: "Mena Ochoa, Alba", agente: "LUCIA FERRER CAMPOS",
     /* "Persons to be insured": el titular con su DOB y su sexo */
     genero: "o", dob: "05/09/1993", personas: [{ nombre: "JULIO MENA DUARTE", titular: true, dob: "05/09/1993" }] } }),
+  /* el formulario de Short Term de Allstate (National Health Insurance
+     Company): habla de "eligibility determinations" pero no es una carta
+     del Mercado. Las casillas del sexo van pegadas al nombre y la fecha
+     efectiva sale dos veces pegada ("1/1/20271/1/2027") */
+  "Supp App Allstate Short Term": Object.assign({}, SUPP_APP, { fields: { clienteEmail: "marcos.salinas7@example.com", clienteTel: "(239) 555-0147",
+    direccion: "4100 Palm Way, Fort Myers, FL 33905", nombres: "MARCOS IVAN", apellidos: "SALINAS ORTEGA", compania: ALLSTATE, producto: "Short Term",
+    plan: "Enhanced - $10,000 100/0", prima: "$412.37", efectiva: "01/01/2027", genero: "o", dob: "04/22/1991",
+    personas: [{ nombre: "MARCOS IVAN SALINAS ORTEGA", titular: true, dob: "04/22/1991" },
+      { nombre: "ELENA BRAVO DE SALINAS", parentesco: "Cónyuge", dob: "08/14/1993" }] } }),
   "Supp App Allstate Accident Spouse": Object.assign({}, SUPP_APP, { fields: { clienteEmail: "silvia.luna@example.com", clienteTel: "(555) 010-5501", direccion: "45000 Bay View Way, Fort Myers, FL 33901",
     nombres: "SILVIA", apellidos: "LUNA PRIETO", compania: ALLSTATE, producto: "Accident", plan: "Accident Medical Expense Plan",
     prima: "$26.61", efectiva: "01/01/2027", beneficiario: "Luna Prieto, Ramon", agente: "LUCIA FERRER CAMPOS",
@@ -460,7 +493,9 @@ const SUPP_DOCS = {
   "Supp App Dental Allstate": Object.assign({}, SUPP_APP, { fields: {
     nombres: "ANDRES", apellidos: "FERRO LIMA", compania: carrierOf("supp", "National Health Insurance Company"), producto: "Dental",
     plan: "Copay Plan 2", efectiva: "07/03/2026", agente: "LUCIA FERRER CAMPOS", genero: "o",
-    direccion: "1100 Garden Club Blvd, Cape Coral, FL 33901", clienteEmail: "andres.ferro@example.com", clienteTel: "(555) 010-9031" } }),
+    direccion: "1100 Garden Club Blvd, Cape Coral, FL 33901", clienteEmail: "andres.ferro@example.com", clienteTel: "(555) 010-9031",
+    /* la misma tabla "Name  Birthdate" del Short Term */
+    dob: "03/12/1995", personas: [{ nombre: "ANDRES FERRO LIMA", titular: true, dob: "03/12/1995" }] } }),
   /* la tarjeta es un escaneo: este es el texto que da el OCR */
   "Supp ID Card Allstate Dental OCR": { type: "supp_card", line: "supp", net: "card", read: "supp", fields: {
     nombres: "ANDRES", apellidos: "FERRO LIMA", compania: carrierOf("supp", "Allstate"), producto: "Dental", plan: "Select Dental PPO Plan",
@@ -492,6 +527,24 @@ const SUPP_DOCS = {
     pagoEstado: "PAYMENT", pagoMonto: "$69.46", pagoFecha: "08/14/2026", pagoConf: "150099887", pagoMetodo: "Tarjeta CC",
     compania: carrierOf("supp", "Florida Combined Life"), producto: "Dental", plan: "BlueDental Copayment QF", efectiva: "09/01/2026" } })
 };
+
+/* el Short Term de Allstate sigue siéndolo con el título partido o sin él
+   ("eligibility determinations" de la autorización no es una carta del
+   Mercado), y el titular no se pierde si la marca va después de la letra */
+test("Supp App Allstate Short Term: sin el título entero y con la marca después de la letra", () => {
+  const t = fixture("Supp App Allstate Short Term");
+  const title = "ENROLLMENT FORM FOR SHORT TERM MEDICAL INSURANCE";
+  for (const v of [t.replace(title, "ENROLLMENT FORM\nFOR SHORT TERM MEDICAL INSURANCE"), t.replace(title, "NHIC " + title), t.replace(title + "\n", "")]) {
+    assert.equal(X.extract(v, "document.pdf", "oc").type, "supp_app");
+  }
+  /* un formulario de inscripción de Medicare que nombra dental o visión no
+     es una aplicación suplementaria */
+  const mc = fixture("Medicare App Freedom");
+  assert.equal(X.extract("Enrollment Form for Medicare Advantage plans with dental and vision\n" + mc, "document.pdf", "mc").type, "mc_app");
+  const f = X.extract(t.replace("Marcos Ivan □n M □ F", "Marcos Ivan □ M □ Fn"), "document.pdf", "supp").fields;
+  assert.deepEqual(f.personas.map((p) => p.nombre), ["MARCOS IVAN SALINAS ORTEGA", "ELENA BRAVO DE SALINAS"]);
+  assert.equal(f.dob, "04/22/1991");
+});
 
 for (const [name, exp] of Object.entries(SUPP_DOCS)) {
   test(name + ": tipo y datos", () => {
@@ -682,6 +735,13 @@ const OC_DOCS = {
     appId: "4412345701", fechaElig: "12/01/2026", anio: "2027", nombres: "HECTOR", apellidos: "RUIZ MENA", ingreso: "$28,000.00",
     docs: [{ cat: "immigration", persona: "PAOLA SOTO", fecha: "03/06/2027" }, { cat: "immigration", persona: "LUCIA MARIA", fecha: "03/06/2027" },
       { cat: "immigration", persona: "VALERIA DE", fecha: "03/06/2027" }] } },
+  /* la tabla angosta: cada fila de ACCIÓN ocupa tres o cuatro líneas, con los
+     puntos en la última, y los nombres empiezan al margen (no encima de sus
+     puntos): de quién es cada punto lo dice la fila con un punto por persona.
+     El texto general de «Por qué pedimos documentos» no pide ingresos. */
+  "OC Eligibility Notice Narrow ES": { type: "oc_elig", net: "eligibility", fields: {
+    appId: "4412345702", fechaElig: "12/03/2026", anio: "2027", nombres: "ERNESTO", apellidos: "MOLINA", ingreso: "$96,000.00",
+    docs: [{ cat: "immigration", persona: "GLORIA", fecha: "03/09/2027" }, { cat: "immigration", persona: "TOMAS", fecha: "03/09/2027" }] } },
   /* dos grupos de cobertura y, en «Medicaid and CHIP coverage», el hijo que
      el Mercado envía a la agencia del estado (su apellido sigue en la línea
      de abajo, después de "Remove") */
@@ -1207,6 +1267,43 @@ test("Eligibility Notice: «Likely eligible for Medicaid / CHIP … We sent your
   assert.deepEqual(X.extract(text, "document.pdf", "oc").fields.referidos, [
     { nombre: "SOFIA RAMOS", programa: "Medicaid" }, { nombre: "DIEGO RAMOS", programa: "CHIP" }
   ]);
+});
+
+/* el lector puede sacar el estado de una fila antes que el nombre, al margen:
+   "Florida Medicaid (Limited benefits" / "Ana Sandoval" / "coverage) - …" /
+   "Garcia" / "you" */
+test("My Plans & Programs: una fila de «Medicaid and CHIP coverage» con el estado antes del nombre", () => {
+  const t = fixture("OC My Plans & Programs Medicaid").replace(/(GARCIA {2,}contact you)/, "$1\n" + [
+    "Florida Medicaid (Limited benefits", "Ana Sandoval", "coverage) - State agency will contact     Remove", "Garcia", "you"
+  ].join("\n"));
+  assert.deepEqual(X.extract(t, "document.pdf", "oc").fields.referidos, [
+    { nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }, { nombre: "ANA SANDOVAL GARCIA", programa: "Medicaid" }
+  ]);
+});
+
+/* Medicaid de beneficios limitados además del plan: quien está en un grupo
+   de cobertura está inscrito, el estado no le quita la cobertura */
+/* lo que viene después de la tabla no es una persona ni cambia una fila; un
+   nombre como "Chip" sigue siendo un nombre; quien el estado nombra sin su
+   segundo apellido sigue siendo el miembro del grupo */
+test("My Plans & Programs: la tabla de Medicaid no se confunde con frases, nombres ni nombres cortos", () => {
+  const base = fixture("OC My Plans & Programs Medicaid"), luis = [{ nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }];
+  const after = (lines) => X.extract(base.replace(/(GARCIA {2,}contact you)/, "$1\n" + lines.join("\n")), "document.pdf", "oc").fields.referidos;
+  assert.deepEqual(after(["Learn more about Medicaid", "Next steps"]), luis);
+  assert.deepEqual(after(["If someone is not eligible, they can still get coverage from a plan."]), luis);
+  assert.deepEqual(after(["Ana Chip               Florida Medicaid (Coverage) - State agency will contact   Remove", "                       you"]),
+    luis.concat([{ nombre: "ANA CHIP", programa: "Medicaid" }]));
+  assert.equal(after(["Ana Sandoval Florida Medicaid (Coverage) - State agency will contact   Remove", "Garcia                 you"])
+    .some((r) => r.nombre === "GARCIA"), false);
+  assert.deepEqual(after(["Pedro Sandoval         Florida Medicaid (Limited benefits", "                       coverage) - State agency will contact   Remove"]), luis);
+});
+
+test("My Plans & Programs: quien está en un grupo de cobertura no queda referido al estado", () => {
+  const t = fixture("OC My Plans & Programs Medicaid").replace(/(GARCIA {2,}contact you)/, "$1\n" + [
+    "Celeste                Florida Medicaid (Limited benefits", "Garcia                 coverage) - State agency will contact     Remove", "                       you",
+    "Florida Medicaid (Limited benefits", "Pedro Sandoval", "coverage) - State agency will contact     Remove", "Quiroga", "you"
+  ].join("\n"));
+  assert.deepEqual(X.extract(t, "document.pdf", "oc").fields.referidos, [{ nombre: "LUIS SANDOVAL GARCIA", programa: "Medicaid" }]);
 });
 
 test("My Plans & Programs: en «Medicaid and CHIP coverage» cuenta quien va a Medicaid o CHIP, no a quien el estado dijo que no", () => {
