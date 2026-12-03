@@ -70,7 +70,7 @@ if [ -n "$CUENTA" ] && [ "$PASAR" = 0 ]; then
   exit 1
 fi
 
-DOCUSEAL_VERSION="3.3.7"
+DOCUSEAL_VERSION="3.4.1"
 CADDY_VERSION="2.11.9"
 REGION="us-central1"
 ZONE="us-central1-a"
