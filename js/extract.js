@@ -584,7 +584,7 @@
      empiezan al margen), quien está a la izquierda de cada punto; sin ellas
      (texto pegado), todos si hay un punto por persona, la única persona del
      hogar, o nadie si no se sabe. */
-  function rowPeople(people, cols) {
+  function rowPeople(people, cols, ref) {
     var placed = people.length && people[0].col >= 20;
     if (placed) {
       return cols.map(function (b) {
@@ -592,9 +592,31 @@
         return p ? p.name : "";
       });
     }
+    /* los nombres empiezan al margen, no encima de sus puntos (la tabla
+       angosta): la columna de cada persona es la de su punto en la primera
+       fila con un punto por persona (ref). Solo si cada punto cae en una de
+       esas columnas: en un texto pegado cada fila tiene los suyos en otra */
+    if (ref && ref.length === people.length && people.length > 1 && cols.length) {
+      var ks = cols.map(function (b) {
+        var k = -1;
+        ref.forEach(function (c, i) { if (Math.abs(c - b) <= 1) { k = i; } });
+        return k;
+      });
+      if (ks.every(function (k) { return k >= 0; })) { return ks.map(function (k) { return people[k].name; }); }
+    }
     if (people.length && cols.length === people.length) { return people.map(function (p) { return p.name; }); }
     return [people.length === 1 ? people[0].name : ""];
   }
+  /* las columnas de los puntos de la primera fila que tiene uno por persona */
+  function personCols(doc, people) {
+    for (var i = 0; i < doc.lines.length; i++) {
+      var c = bulletCols(doc.lines[i]);
+      if (c.length && c.length === people.length) { return c; }
+    }
+    return null;
+  }
+  /* una fila de ACCIÓN empieza con su plazo */
+  var ROW_START = /^\s*(?:By\s+(?:[A-Za-z]{3,12}\.?\s+\d|\d)|Antes del?\s+\d)/i;
 
   /* Filas de ACTION del aviso: "By February 20, 2027, submit documents to
      confirm citizenship." o "Antes del 20 de febrero de 2027, envíe
@@ -605,22 +627,31 @@
     /\bAntes del?\s+(\d{1,2}\s+de\s+[A-Za-záéíóú]{3,12}\s+de\s+\d{4}|\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(?:env[ií]e|presente|suba)\s+(?:los\s+)?documentos?\s+para\s+confirmar\s+([^.]+)/i
   ];
   function actionDocs(doc) {
-    var people = noticePeople(doc), docs = [];
+    var people = noticePeople(doc), ref = personCols(doc, people), docs = [];
     doc.lines.forEach(function (l, i) {
-      var head = l.replace(/\s{2,}[•●][\s•●]*$/, "");
-      var text = head + " " + (doc.lines[i + 1] || "").replace(/\s{2,}[•●][\s•●]*$/, "");
+      var head = noBullets(l);
+      /* la fila empieza en esta línea; la siguiente completa el tipo y, en
+         la tabla angosta, también las otras hasta la de los puntos (donde
+         termina la fila), sin pasar a la fila de abajo */
+      var text = head;
+      for (var n = i + 1; n <= i + 3 && n < doc.lines.length && !ROW_START.test(doc.lines[n]); n++) {
+        if (n > i + 1 && bulletCols(doc.lines[n - 1]).length) { break; }
+        text += " " + noBullets(doc.lines[n]);
+      }
       var m = null;
-      /* la fila empieza en esta línea; la siguiente solo completa el tipo */
       DMI_ROWS.some(function (re) { m = text.match(re); if (m && m.index >= head.length) { m = null; } return !!m; });
       var cat = m ? kindOf(m[2]) : "";
       if (!cat) { return; }
+      /* los puntos van en esta línea o en las dos siguientes; en la tabla
+         angosta, más abajo, mientras la oración de la fila no termine */
       var cols = [];
-      for (var j = i; j <= i + 2 && j < doc.lines.length && !cols.length; j++) {
-        if (j > i && DMI_ROWS.some(function (re) { return re.test(doc.lines[j]); })) { break; }
+      for (var j = i; j <= i + 5 && j < doc.lines.length && !cols.length; j++) {
+        if (j > i && (ROW_START.test(doc.lines[j]) || DMI_ROWS.some(function (re) { return re.test(doc.lines[j]); }))) { break; }
+        if (j > i + 2 && /\.\s*$/.test(noBullets(doc.lines[j - 1]))) { break; }
         cols = bulletCols(doc.lines[j]);
       }
       var fecha = U.parseDate(m[1]) || U.parseDateWords(m[1]);
-      rowPeople(people, cols).forEach(function (name) {
+      rowPeople(people, cols, ref).forEach(function (name) {
         var persona = name.toUpperCase();
         if (docs.some(function (x) { return x.cat === cat && x.persona === persona; })) { return; }
         docs.push({ cat: cat, persona: persona, fecha: fecha });
@@ -650,7 +681,7 @@
         if (j > i && /\.\s*$/.test(noBullets(doc.lines[j - 1]))) { break; }
         cols = bulletCols(doc.lines[j]);
       }
-      rowPeople(people, cols).forEach(function (name) {
+      rowPeople(people, cols, personCols(doc, people)).forEach(function (name) {
         var nombre = U.collapse(name).toUpperCase();
         if (nombre && !out.some(function (x) { return x.nombre === nombre; })) { out.push({ nombre: nombre, programa: programOf(m[1]) }); }
       });
@@ -1114,6 +1145,13 @@
   var STATE_HEAD = /^\s*(?:Member|Miembro)(?:\s{2,}|\t)(?:Eligibility|Elegibilidad)\s*\/\s*(?:status|estado|estatus)\b/i;
   var STATE_DENIED = /\b(?:not eligible|ineligible|denied|no (?:es )?elegible|denegad[oa]|negad[oa])\b/i;
   var WORDS_ONLY = /^[A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+(?: [A-Za-zÁÉÍÓÚÑÜáéíóúñü'’\-]+)*$/;
+  /* al margen, un estado empieza con el programa del estado ("Florida
+     Medicaid (Limited benefits", "Florida KidCare (CHIP)") o sigue en
+     minúscula ("coverage) - State agency will contact", "you"); un nombre
+     empieza en mayúscula, y una frase ("Learn more about Medicaid") no es
+     ninguno de los dos: termina la tabla */
+  var STATUS_START = /^(?:[A-Z][a-z]+\s+){1,2}(?:Medicaid|KidCare|CHIP)\b[^()]*\(/;
+  function stateCell(c, at) { return c.col >= at || STATUS_START.test(c.text) || /^[a-z(]/.test(c.text); }
   function stateMembers(doc) {
     var h = -1;
     for (var i = 0; i < doc.lines.length && h < 0; i++) { if (STATE_HEAD.test(doc.lines[i])) { h = i; } }
@@ -1127,15 +1165,22 @@
       if (/^\s*(Contact us|Cont[aá]ctenos)\b/i.test(l)) { break; }
       var cs = cellsAt(l).filter(function (c) { return !/^(remove|quitar|eliminar)$/i.test(c.text); });
       if (!cs.length) { continue; }
-      var name = cs.filter(function (c) { return c.col < at; }).map(function (c) { return c.text; }).join(" ");
-      var status = cs.filter(function (c) { return c.col >= at; }).map(function (c) { return c.text; }).join(" ");
-      if (/\b(medicaid|chip|kidcare)\b/i.test(status) && vName(name)) { cur = { name: name, status: status }; rows.push(cur); continue; }
+      /* el lector puede dejar el estado al margen, antes del nombre
+         ("Florida Medicaid (Limited benefits" / "Ana Sandoval" / "coverage)
+         - State agency…" / "Garcia" / "you"): se reconoce por lo que dice */
+      var said = function (c) { return stateCell(c, at); };
+      var name = cs.filter(function (c) { return !said(c); }).map(function (c) { return c.text; }).join(" ");
+      var status = cs.filter(said).map(function (c) { return c.text; }).join(" ");
+      var program = /\b(medicaid|chip|kidcare)\b/i;
+      if (program.test(status) && vName(name)) { cur = { name: name, status: status }; rows.push(cur); continue; }
+      /* un estado nuevo sin nombre: el nombre viene en las líneas de abajo */
+      if (program.test(status) && !name && (!cur || program.test(cur.status))) { cur = { name: "", status: status }; rows.push(cur); continue; }
       var more = !!name && WORDS_ONLY.test(name) && !!vName(name);
       if (!cur || (!status && !more)) { if (rows.length) { break; } continue; }
-      if (more) { cur.name += " " + name; }
+      if (more) { cur.name = U.collapse(cur.name + " " + name); }
       if (status) { cur.status += " " + status; }
     }
-    return rows.filter(function (r) { return !STATE_DENIED.test(r.status); })
+    return rows.filter(function (r) { return !STATE_DENIED.test(r.status) && vName(r.name); })
       .map(function (r) { return { nombre: U.collapse(r.name).toUpperCase(), programa: programOf(r.status) }; });
   }
 
@@ -1211,11 +1256,20 @@
     if (/healthsherpa/i.test(doc.flat)) { f.plataforma = "HealthSherpa"; }
     else if (/healthcare\.gov|cuidadodesalud\.gov/i.test(doc.flat)) { f.plataforma = "MKPL"; }
     if (groups.length) { f.grupos = groups; }
-    /* quienes van a Medicaid o CHIP no piden cobertura del Mercado */
-    var ref = stateMembers(doc);
+    /* quienes van a Medicaid o CHIP no piden cobertura del Mercado; quien
+       está en un grupo de cobertura sí está inscrito en el plan (Medicaid de
+       beneficios limitados va además del plan) */
+    /* el estado puede nombrarlo sin el segundo apellido ("Pedro Sandoval"
+       por "Pedro Sandoval Quiroga") */
+    var inPlan = names.concat.apply(names, groups.map(function (g) { return g.miembros || []; })).map(nameKey);
+    var ref = stateMembers(doc).filter(function (r) {
+      var k = nameKey(r.nombre);
+      return !inPlan.some(function (m) { return m === k || (k.indexOf(" ") > 0 && m.indexOf(k + " ") === 0); });
+    });
     if (ref.length) { f.referidos = ref; }
     return f;
   }
+  function nameKey(n) { return U.stripAccents(U.collapse(n)).toUpperCase(); }
 
   function extractOcApp(doc) {
     var f = {};
@@ -1881,7 +1935,7 @@
   function suppProduct(doc) {
     var title = "";
     for (var i = 0; i < doc.lines.length && !title; i++) {
-      if (/^\s*application for\b/i.test(doc.lines[i])) { title = firstCell(doc.lines[i]); }
+      if (/^\s*(?:application|enrollment form|enrollment application) for\b/i.test(doc.lines[i])) { title = firstCell(doc.lines[i]); }
     }
     return productIn(title) || productIn(doc.flat);
   }
@@ -1893,7 +1947,11 @@
      Nombre" (Allstate), el bloque "Primary Subscriber" (Cigna) o "Member" (la
      tarjeta). */
   function suppHolder(doc, f) {
-    var lf = after(doc, [/^\s*1\.\s*Primary\b(\s*Proposed)?/i], vLastFirst, 1);
+    /* el formulario de Short Term pone las casillas del sexo pegadas al
+       nombre: "Apellido, Nombre □n M □ F" */
+    var lf = after(doc, [/^\s*1\.\s*Primary\b(\s*Proposed)?/i], function (t) {
+      return vLastFirst(firstCell(t).replace(/\s*[□☐■☒☑][\s\S]*$/, ""));
+    }, 1);
     if (lf) {
       var p = lf.split(/,\s*/);
       f.apellidos = p[0].toUpperCase(); f.nombres = p[1].toUpperCase();
@@ -1909,7 +1967,19 @@
      "1. Primary Proposed", el cónyuge junto a "2. Spouse/" y cada
      dependiente en su fila "A. Dependents" (su parentesco, si se escribió,
      junto a "list relationship below"). */
-  var INSURED_HEAD = /^\s*(1\.\s*Primary\b(?:\s*Proposed)?|2\.\s*Spouse\b\/?|3\.\s*Dependents?\b|[A-H]\.\s*Dependents?\b)\s*/i;
+  /* El formulario de Short Term pone la misma tabla sin "PERSONS TO BE
+     INSURED", bajo "Name  Birthdate": cada dependiente en su fila numerada
+     ("3. Dependent 1"), el nombre del cónyuge en la línea de abajo, después
+     de "Domestic" ("2. Spouse/ Domestic Partner"), y las casillas del sexo
+     ("□n M □ F") pegadas al nombre. */
+  var INSURED_HEAD = /^\s*(\d\.\s*Dependent\s+\d+\b|1\.\s*Primary\b(?:\s*Proposed)?|2\.\s*Spouse\b\/?|3\.\s*Dependents?\b|[A-H]\.\s*Dependents?\b)\s*/i;
+  var BOX_SEX_RUN = /\s*(?:[□☐■☒☑]\s?[nx✓✔]?\s*[MF][nx✓✔]?(?![A-Za-z])\s*){2}/;
+  function unboxSex(s) {
+    var run = s.match(BOX_SEX_RUN);
+    if (!run) { return s; }
+    var b = run[0].match(BOX_SEX);
+    return s.slice(0, run.index) + (b ? " " + b[1] + " " : "  ") + s.slice(run.index + run[0].length);
+  }
   /* con la columna angosta queda un solo espacio antes del sexo; sin sexo
      hacen falta dos antes de la fecha */
   var INSURED_ROW = /^([^,]+,[^,]+?)(?:\s+([MFmf]|[Mm][Aa][Ll][Ee]|[Ff][Ee][Mm][Aa][Ll][Ee])\s+|\s{2,})(\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2}))(?!\d)(.*)$/;
@@ -1935,15 +2005,19 @@
     return known ? known[1] : KIN_OTHER.test(w) ? "Otro" : "";
   }
   function insuredPeople(doc, f) {
-    var lines = linesBetween(doc, /^\s*PERSONS\s+TO\s+BE\s+INSURED\b/i, /^\s*\d+\.\s*(Resident|Mailing)\s*Address\b|^\s*\d+\.\s*Phone\b/i).slice(0, 60);
+    var lines = linesBetween(doc, /^\s*PERSONS\s+TO\s+BE\s+INSURED\b/i, /^\s*\d+\.\s*(Resident|Mailing)\s*Address\b|^\s*\d+\.\s*Phone\b/i);
+    var boxed = !lines.length;
+    if (boxed) { lines = linesBetween(doc, /^\s*Name\s{2,}Birthdate\b/i, /Primary[’']s\s*Resident\s*Address|^\s*Email\s*Address\b/i); }
+    lines = lines.slice(0, 60);
     var rows = [], role = "", cur = null;
     lines.forEach(function (l) {
       var s = l.trim(), head = s.match(INSURED_HEAD);
       if (head) {
-        role = /^1/.test(head[1]) ? "titular" : /^2/.test(head[1]) ? "spouse" : /^3/.test(head[1]) ? "" : "dep";
+        role = /Dependent\s+\d/i.test(head[1]) || /^[A-H]/i.test(head[1]) ? "dep" : /^1/.test(head[1]) ? "titular" : /^2/.test(head[1]) ? "spouse" : "";
         s = s.slice(head[0].length);
         cur = null;
       }
+      if (boxed) { s = unboxSex(s).replace(/^(Domestic|Partner)\b\s*/i, ""); }
       /* el parentesco escrito del dependiente de este bloque */
       if (!head && cur && cur.role === "dep" && !cur.kin && /list\s+relationship\s+below/i.test(s)) { cur.kin = insuredKin(s); }
       var m = role && s.match(INSURED_ROW);
@@ -2059,8 +2133,11 @@
   }
 
   function suppDate(doc) {
+    /* el formulario de Short Term de Allstate escribe la fecha dos veces
+       pegada: "1/1/20271/1/2027" */
+    var once = function (t) { var c = firstCell(t), h = c.match(/^(\S+)\1$/); return vDate(h ? h[1] : c); };
     return after(doc, [/\b(Requested\s*)?effective\s*date\b/i, /\bCoverage\s*start\s*date\b/i, /Fecha efectiva/i,
-      /Fecha (solicitada )?de entrada en vigencia/i, /Fecha de vigencia/i], vDate, 1) || columnDate(doc, /\bStart\s*Date\b/i);
+      /Fecha (solicitada )?de entrada en vigencia/i, /Fecha de vigencia/i], once, 1) || columnDate(doc, /\bStart\s*Date\b/i);
   }
 
   function suppBeneficiary(doc) {
@@ -2467,8 +2544,10 @@
   /* ------------------------------------------------------------ detección */
 
   /* Título de una aplicación suplementaria: "APPLICATION FOR HOSPITAL
-     INDEMNITY INSURANCE", "Application for Accident Medical Expense" */
-  var SUPP_TITLE = /(^|\n)[ \t]*application for [^\n]{0,60}(indemnity|accident|dental|vision|cancer|critical illness|short[\s-]?term|life|hospital)/i;
+     INDEMNITY INSURANCE", "Application for Accident Medical Expense",
+     "ENROLLMENT FORM FOR SHORT TERM MEDICAL INSURANCE" (Allstate). Un
+     formulario de inscripción que nombra Medicare es de Medicare */
+  var SUPP_TITLE = /(^|\n)[ \t]*(?:application|(?:enrollment form|enrollment application)(?![^\n]*\bmedicare\b)) for [^\n]{0,60}(indemnity|accident|dental|vision|cancer|critical illness|short[\s-]?term|life|hospital)/i;
 
   var SIGNALS = {
     mc_soa: [[/scope of (sales )?appointment/i, 4], [/alcance de la cita/i, 4], [/\bSOA\b/, 1],
@@ -2482,7 +2561,7 @@
       [/election period|per[ií]odo de elecci[oó]n/i, 2], [/\bpart(e)? [AB]\b/i, 1],
       [/medicare advantage|\b(MAPD|D-SNP|C-SNP|PDP)\b/i, 1],
       [/enrollment (application|request|form|confirmation)|solicitud de inscripci[oó]n/i, 1]],
-    oc_elig: [[/eligibility (notice|results|determination)/i, 4], [/aviso de elegibilidad|resultados de (su )?elegibilidad/i, 4],
+    oc_elig: [[/eligibility (notice|results|determination)(?!s)/i, 4], [/aviso de elegibilidad|resultados de (su )?elegibilidad/i, 4],
       [/eligible (to purchase|for advance|for cost|for a tax|to enroll in a marketplace plan|to use the premium tax credit)/i, 2],
       [/elegible para (comprar|pagos|un cr[eé]dito|cr[eé]ditos|reducciones)/i, 2],
       [/cost-sharing reductions|reducciones de costos compartidos/i, 1], [/eligibility guide|gu[ií]a de elegibilidad/i, 2]],
