@@ -729,8 +729,13 @@ test("email Obamacare: parte 1 con la póliza y parte 2 con lo que pide el Merca
     "Best Regards,",
     "Daniel Rivas"
   ].join("\n"));
-  /* una sola persona no lleva nombre; sin documentos pedidos la parte 2 es solo el cierre */
-  assert.match(N.buildEmail(Object.assign({}, d, { docs: [{ cat: "income", persona: "BEATRIZ DIAZ", fecha: "02/12/2027" }] }), 2),
+  /* una sola persona también lleva su nombre; sin persona elegida, no; sin
+     documentos pedidos la parte 2 es solo el cierre */
+  const one = Object.assign({}, d, { docs: [{ cat: "income", persona: "BEATRIZ DIAZ", fecha: "02/12/2027" }] });
+  assert.match(N.buildEmail(one, 2), /^MARKETPLACE SOLICITA:\nPruebas de Ingresos \(Beatriz\), fecha límite 02\/12\/2027\n\n/);
+  assert.match(N.buildEmail(Object.assign({}, one, { idioma: "en" }), 2),
+    /^MARKETPLACE IS REQUESTING:\nProof of Income \(Beatriz\), Due Date 02\/12\/2027\n\n/);
+  assert.match(N.buildEmail(Object.assign({}, d, { docs: [{ cat: "income", persona: "", fecha: "02/12/2027" }] }), 2),
     /^MARKETPLACE SOLICITA:\nPruebas de Ingresos, fecha límite 02\/12\/2027\n\n/);
   assert.equal(N.buildEmail(Object.assign({}, d, { docs: [] }), 2), "Por favor comuníquese con nosotros por cualquier duda.\n\nSaludos\nDaniel Rivas");
   assert.match(N.buildEmail(Object.assign({}, d, { genero: "a" }), 1), /^Estimada Beatriz:\n/);
