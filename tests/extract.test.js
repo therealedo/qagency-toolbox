@@ -1131,6 +1131,24 @@ test("App Summary leído con OCR: un email partido justo antes de la @ se une", 
   });
 });
 
+/* o el espacio cae justo después de la "@" leída como letra ("ana.ruiz7O gmail.com") */
+test("App Summary leído con OCR: un email partido justo después de la @ leída como letra se une", () => {
+  const withEmail = (e) => X.extract(fixture("OC App Summary OCR").replace("«abcde   Cexample.com", e), "a.pdf", "oc").fields.clienteEmail;
+  assert.equal(withEmail("lauraramos4821O gmail.com"), "lauraramos4821@gmail.com");
+  assert.equal(withEmail("laura.ramosQ yahoo.com"), "laura.ramos@yahoo.com");
+  assert.equal(withEmail("lauraramosE hotmail.com (home)"), "lauraramos@hotmail.com");
+  /* solo un pedazo en minúsculas que termina en la letra, al principio, con
+     un correo conocido entero; un rótulo, un apellido o otro dominio no */
+  ["LauraO gmail.com", "LAURAO gmail.com", "laura ramos7O gmail.com", "lauraramos7O example.com", "lauraramos7O gmail.co m",
+    "lauraramos7. O gmail.com", "laura.O gmail.com", "305O gmail.com x", "Primary gmail.com"]
+    .forEach((t) => assert.equal(withEmail(t), undefined, t));
+  /* la cola de un email partido en otra celda no se llena */
+  assert.equal(withEmail("lau   raramos7O gmail.com"), undefined);
+  assert.equal(withEmail("lau   raramos7O gmail.com\nEmail: lauraramos7@gmail.com"), "lauraramos7@gmail.com");
+  /* un email bien leído en el mismo valor gana */
+  assert.equal(withEmail("anaO gmail.com lauraramos7@gmail.com"), "lauraramos7@gmail.com");
+});
+
 /* o el OCR pierde la "@" del todo y deja un espacio ("ana.ruiz7 gmail.com") */
 test("App Summary leído con OCR: un email sin la @ delante de un correo conocido se une", () => {
   const withEmail = (e) => X.extract(fixture("OC App Summary OCR").replace("«abcde   Cexample.com", e), "a.pdf", "oc").fields.clienteEmail;
@@ -1156,6 +1174,20 @@ test("App Summary leído con OCR: un email sin la @ delante de un correo conocid
   /* uno bien leído, o con la @ leída como letra, sigue igual */
   assert.equal(withEmail("lauraramos7@gmail.com"), "lauraramos7@gmail.com");
   assert.equal(withEmail("lauraramos7 Ogmail.com"), "lauraramos7@gmail.com");
+});
+
+/* el agente con la agencia y su usuario entre el nombre y el NPN */
+test("App Summary: el NPN del agente se lee aunque vengan la agencia y el usuario antes", () => {
+  const withAgent = (a) => X.extract(fixture("OC App Summary OCR Family").replace("Ana Gomez Ruiz\n12345678", a), "a.pdf", "oc").fields;
+  let f = withAgent("AnaD Gomez\nSol Agency LLC\nagomez74\n12345678");
+  assert.equal(f.agente, "ANAD GOMEZ");
+  assert.equal(f.npn, "12345678");
+  f = withAgent("Ana Gomez Ruiz\nSol Agency LLC\n12345678");
+  assert.equal(f.npn, "12345678");
+  /* sin NPN, un número de la sección de abajo no es el NPN */
+  f = withAgent("Ana Gomez Ruiz\nSol Agency LLC\nagomez74\nCurrent health coverage for Ana\n12345678");
+  assert.equal(f.agente, "ANA GOMEZ RUIZ");
+  assert.equal(f.npn, undefined);
 });
 
 test("App Summary: el número gratuito del Mercado no es el teléfono del cliente", () => {
