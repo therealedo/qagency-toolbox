@@ -1271,6 +1271,27 @@
   }
   function nameKey(n) { return U.stripAccents(U.collapse(n)).toUpperCase(); }
 
+  /* El NPN debajo de "Agent or Broker": justo después del nombre, o después
+     de la agencia y el usuario del agente ("Sol Agency LLC", "agomez74").
+     El rótulo de la sección siguiente ("Current health coverage for…") cierra
+     el bloque: un número de más abajo no es el NPN. */
+  var AOB_END = /\b(?:coverage|cobertura|enrolled|inscrit[oa])\b|^\s*(?:Review|Revise|Revisa)\b/i;
+  function aobNumber(doc, labels) {
+    var npn = vDigits(5, 12);
+    for (var i = 0; i < doc.lines.length; i++) {
+      if (!labels.some(function (re) { return re.test(doc.lines[i]); })) { continue; }
+      for (var j = i + 1, seen = 0; j < doc.lines.length && seen < 4; j++) {
+        var l = doc.lines[j].trim();
+        if (!l) { continue; }
+        if (AOB_END.test(l)) { break; }
+        seen++;
+        var v = npn(cleanLead(l));
+        if (v) { return v; }
+      }
+    }
+    return "";
+  }
+
   function extractOcApp(doc) {
     var f = {};
     /* la página "Review your application" impresa desde el navegador pone
@@ -1317,7 +1338,7 @@
                /^\s*Certified\s+application\s+counselor\s*$/i,
                /^\s*Consejer[oa]\s+(?:certificad[oa]\s+)?de\s+solicitud(?:es)?(?:\s+certificad[oa])?\s*$/i];
     if (!f.agente) { var aob = after(doc, AOB, vPerson, 1); if (aob) { f.agente = aob.toUpperCase(); } }
-    if (!f.npn) { var aobNpn = after(doc, AOB, vDigits(5, 12), 2); if (aobNpn) { f.npn = aobNpn; } }
+    if (!f.npn) { var aobNpn = aobNumber(doc, AOB); if (aobNpn) { f.npn = aobNpn; } }
     var lang = after(doc, [/\bPreferred\s*spoken\s*language\b/i, /\bPreferred\s*(written\s*)?language\b/i, /\bIdioma\s*(preferido|hablado)\b/i], vLang, 1);
     if (lang) { f.idioma = lang; }
     var sep = sepReason(doc);
@@ -1750,9 +1771,16 @@
      suelta ("no", "my", "personal") es una frase, no un email. */
   var BARE_WEBMAIL = new RegExp("^(" + WEBMAIL + ")(?=$|[>),;])");
   var BARE_LOCAL = /^(?=.*[a-z])(?=.*[0-9._+-])[a-z0-9][a-z0-9._%+-]*[a-z0-9]$/;
+  /* O deja la "@" leída como letra pegada al usuario y el espacio después
+     ("ana.ruiz7O gmail.com"): en un pedazo en minúsculas esa mayúscula del
+     final solo puede ser la "@", como en OCR_AT */
+  var GLUED_AT = /^((?=[a-z0-9._%+-]*[a-z])[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?)[OQE©®]$/;
   function bareEmail(p) {
-    var d = p.length > 1 && BARE_LOCAL.test(p[0]) && p[1].match(BARE_WEBMAIL);
-    return d ? p[0] + "@" + d[1] : "";
+    var d = p.length > 1 && p[1].match(BARE_WEBMAIL), g;
+    if (!d) { return ""; }
+    if (BARE_LOCAL.test(p[0])) { return p[0] + "@" + d[1]; }
+    g = p[0].match(GLUED_AT);
+    return g ? g[1] + "@" + d[1] : "";
   }
 
   /* "Mobile: (305) 555-0147", "305.555.0147", "+1 305-555-0147" -> "(305) 555-0147" */
