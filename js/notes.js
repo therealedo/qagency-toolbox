@@ -2478,15 +2478,14 @@
       }
       return lines.join("\n");
     }
-    var docs = docsOf(d), who = {};
-    docs.forEach(function (x) { if (val(x.persona)) { who[upper(x.persona)] = true; } });
-    /* el nombre solo hace falta cuando se pide para más de una persona */
-    var named = Object.keys(who).length > 1;
+    var docs = docsOf(d);
+    /* cada documento lleva el nombre de la persona para quien se pide, aunque
+       sea una sola: en el hogar puede haber otros que no tienen que mandar nada */
     if (docs.length) {
       lines.push(en ? "MARKETPLACE IS REQUESTING:" : "MARKETPLACE SOLICITA:");
       docs.forEach(function (x) {
         var c = docCat(x.cat), due = U.parseDate(x.fecha);
-        lines.push((en ? c.en : c.es) + (named && val(x.persona) ? " (" + first(x.persona) + ")" : "") +
+        lines.push((en ? c.en : c.es) + (val(x.persona) ? " (" + first(x.persona) + ")" : "") +
                    (due ? (en ? ", Due Date " : ", fecha límite ") + due : ""));
       });
       lines.push("");
