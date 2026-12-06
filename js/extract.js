@@ -2262,6 +2262,25 @@
     return (uw && carrierIn("supp", uw)) || first;
   }
 
+  /* El número de la aplicación. Florida Blue lo parte al final de la línea:
+     "Application ID: 2-" y el resto del número en la línea de abajo. */
+  var SUPP_APP_LABELS = [/\bApplication\s*(ID|number|#|no\.?)/i, /\bApp\s*ID\b/i,
+    /N[uú]mero de (solicitud|aplicaci[oó]n)/i, /\bConfirmation\s*(number|#)/i];
+  function suppAppId(doc) {
+    var code = vCode(5, 24);
+    for (var i = 0; i < doc.lines.length; i++) {
+      for (var k = 0; k < SUPP_APP_LABELS.length; k++) {
+        var m = doc.lines[i].match(SUPP_APP_LABELS[k]);
+        var head = m && cleanLead(doc.lines[i].slice(m.index + m[0].length));
+        if (!head || !/^[A-Z0-9]+-$/i.test(head)) { continue; }
+        for (var j = i + 1; j < doc.lines.length && !doc.lines[j].trim(); j++) { /* salta las líneas vacías */ }
+        var v = j < doc.lines.length ? code(head + firstCell(doc.lines[j])) : "";
+        if (v) { return v; }
+      }
+    }
+    return after(doc, SUPP_APP_LABELS, code, 1);
+  }
+
   function extractSupp(doc) {
     var f = {};
     f.compania = suppCarrier(doc);
@@ -2278,12 +2297,9 @@
     f.plan = suppPlan(doc);
     f.prima = suppPremium(doc);
     f.efectiva = suppDate(doc);
-    /* Suplementario solo guarda el Policy #; el número de la aplicación se
-       lee para no confundirlo con la póliza */
-    var app = after(doc, [/\bApplication\s*(ID|number|#|no\.?)/i, /\bApp\s*ID\b/i,
-      /N[uú]mero de (solicitud|aplicaci[oó]n)/i, /\bConfirmation\s*(number|#)/i], vCode(5, 24), 1);
-    f.poliza = after(doc, POLICY_LABELS, vCode(5, 24), 1);
-    if (f.poliza && f.poliza === app) { delete f.poliza; }
+    /* Suplementario solo guarda el Policy #: sin número de póliza va el de
+       la aplicación */
+    f.poliza = after(doc, POLICY_LABELS, vCode(5, 24), 1) || suppAppId(doc);
     var ben = suppBeneficiary(doc);
     if (ben) { f.beneficiario = ben; }
     contactInfo(doc, f);

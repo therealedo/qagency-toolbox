@@ -2119,6 +2119,14 @@
   /* Valores que se deducen de otros. Nunca pisan lo que escribió el agente. */
   function derive() {
     var f = S.f;
+    /* sin prima en la aplicación ni escrita, la prima es lo que se pagó */
+    var dp = N.primaDelPago(f, S.line, S.auto.prima === "calc");
+    if (dp !== null) {
+      f.prima = dp;
+      if (dp) { S.auto.prima = "calc"; } else { delete S.auto.prima; }
+      var primaIn = $("f_prima");
+      if (primaIn && document.activeElement !== primaIn) { primaIn.value = dp; }
+    }
     var pay = U.moneyNumber(f.prima);
     if (pay === 0 && !f.pagoEstado) { f.pagoEstado = "NO PREMIUM"; S.auto.pagoEstado = "calc"; }
     /* sin la prima en $0 (otra prima, o se borró o se quitó el documento que
