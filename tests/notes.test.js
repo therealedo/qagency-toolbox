@@ -3724,3 +3724,20 @@ test("docConflicts: un nombre que solo se parece por una letra, con otro DOB, es
   assert.deepEqual(N.docConflicts(caso, "oc", { line: "oc", type: "oc_app", fields: { nombres: "ANDREA", apellidos: "DIAZ" } }), []);
   assert.deepEqual(N.docConflicts(caso, "oc", { line: "oc", type: "oc_app", fields: { nombres: "ANDRSE", apellidos: "DIAZ", dob: "03/14/1988" } }), []);
 });
+
+test("sin prima en la aplicación, la prima es lo que se pagó", () => {
+  const paid = { pagoEstado: "PAYMENT", pagoMonto: "$31.40" };
+  assert.equal(N.primaDelPago(Object.assign({ prima: "" }, paid), "supp", false), "$31.40");
+  assert.equal(N.primaDelPago(Object.assign({ prima: "" }, paid), "oc", false), "$31.40");
+  /* la prima de la aplicación o la escrita a mano no se toca */
+  assert.equal(N.primaDelPago(Object.assign({ prima: "$38.50" }, paid), "supp", false), null);
+  /* la que salió del pago sigue al pago */
+  assert.equal(N.primaDelPago({ prima: "$31.40", pagoEstado: "PAYMENT", pagoMonto: "$30.00" }, "supp", true), "$30.00");
+  assert.equal(N.primaDelPago(Object.assign({ prima: "$31.40" }, paid), "supp", true), null);
+  /* sin pago confirmado (o sin monto) la que salió del pago se quita */
+  assert.equal(N.primaDelPago({ prima: "$31.40", pagoEstado: "NO PAYMENT", pagoMonto: "$31.40" }, "supp", true), "");
+  assert.equal(N.primaDelPago({ prima: "$31.40", pagoEstado: "PAYMENT", pagoMonto: "" }, "supp", true), "");
+  assert.equal(N.primaDelPago({ prima: "", pagoEstado: "", pagoMonto: "" }, "supp", false), null);
+  /* Medicare: la prima va con su interruptor */
+  assert.equal(N.primaDelPago(Object.assign({ prima: "" }, paid), "mc", false), null);
+});

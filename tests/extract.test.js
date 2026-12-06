@@ -318,10 +318,23 @@ test("Aplicación dental", () => {
   assert.equal(r.fields.compania, "FLORIDA BLUE (FCL)");
   assert.equal(r.fields.prima, "$38.50");
   assert.equal(r.fields.efectiva, "12/01/2026");
-  /* Suplementario solo guarda el Policy #: ni App ID ni tipo de plan */
+  /* Suplementario solo guarda el Policy #: sin número de póliza va el de
+     la aplicación; ni App ID ni tipo de plan */
   assert.equal(r.fields.appId, undefined);
-  assert.equal(r.fields.poliza, undefined);
+  assert.equal(r.fields.poliza, "2026111400123");
   assert.equal(r.fields.tipoPlan, undefined);
+});
+
+test("Aplicación suplementaria: el Application ID partido al final de la línea va entero al Policy #", () => {
+  const head = "Florida Combined Life Insurance Company, Inc.\nApplication ID: 7-\n200334455667\nBlueDental Copayment QF\n" +
+    "First Name : Marta\nLast Name : Lopez Vidal\nRequested Effective Date: 01/01/2027";
+  assert.equal(X.extract(head, "index.pdf", "supp").fields.poliza, "7-200334455667");
+  /* en la misma línea, también */
+  assert.equal(X.extract(head.replace("7-\n", "7-"), "index.pdf", "supp").fields.poliza, "7-200334455667");
+  /* con número de póliza, manda la póliza */
+  assert.equal(X.extract(head + "\nPolicy Number: FCL884422", "index.pdf", "supp").fields.poliza, "FCL884422");
+  /* una línea de abajo que no es la continuación no se pega */
+  assert.equal(X.extract(head.replace("200334455667", "Submission Type: Electronic"), "index.pdf", "supp").fields.poliza, undefined);
 });
 
 test("Aplicación de vida: producto, App ID y beneficiario", () => {
@@ -333,6 +346,7 @@ test("Aplicación de vida: producto, App ID y beneficiario", () => {
   assert.equal(r.fields.producto, "Life");
   assert.equal(r.fields.compania, "OCCIDENTAL");
   assert.equal(r.fields.appId, undefined);
+  assert.equal(r.fields.poliza, "OL-778899");
   assert.equal(r.fields.beneficiario, "Collantes, Pedro (husband)");
 });
 
@@ -482,7 +496,9 @@ const SUPP_DOCS = {
   /* Florida Blue no muestra la prima en la aplicación */
   "Supp App Dental Florida Blue": Object.assign({}, SUPP_APP, { fields: {
     nombres: "MARIO", apellidos: "BENITEZ", compania: carrierOf("supp", "Florida Combined Life"), producto: "Dental",
-    plan: "BlueDental Copayment QF", efectiva: "10/01/2026", agente: "LUCIA FERRER CAMPOS" } }),
+    plan: "BlueDental Copayment QF", efectiva: "10/01/2026", agente: "LUCIA FERRER CAMPOS",
+    /* sin número de póliza, el Application ID ("2-" y el resto abajo) */
+    poliza: "2-100198765432" } }),
   "Supp App Dental Cigna": Object.assign({}, SUPP_APP, { fields: { clienteEmail: "laura.pineda@example.com",
     nombres: "LAURA", apellidos: "PINEDA", compania: carrierOf("supp", "Cigna"), producto: "Dental", plan: "Cigna Dental Vision Hearing 3500",
     prima: "$62.66", efectiva: "09/01/2026", agente: "MARTA QUINTERO" } }),

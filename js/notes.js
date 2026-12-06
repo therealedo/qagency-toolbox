@@ -3387,8 +3387,20 @@
     };
   }
 
+  /* La prima que sale del pago: sin prima en la aplicación ni escrita a
+     mano, la prima es lo que se pagó (el primer mes). `calc`: la prima de
+     ahora salió de aquí, y sigue al pago. Da la prima a poner, "" para
+     quitarla o null si no se toca. En Medicare la prima va con su
+     interruptor. */
+  function primaDelPago(f, line, calc) {
+    if (line === "mc" || (val(f.prima) && !calc)) { return null; }
+    var monto = f.pagoEstado === "PAYMENT" ? U.parseMoney(f.pagoMonto) : "";
+    if (monto) { return monto === f.prima ? null : monto; }
+    return calc ? "" : null;
+  }
+
   var api = {
-    changeSheet: changeSheet,
+    changeSheet: changeSheet, primaDelPago: primaDelPago,
     reportLines: reportLines, casillasQ: casillasQ,
     docConflicts: docConflicts, isOtherClient: isOtherClient, keepOtherClient: keepOtherClient, keepCaseFields: keepCaseFields, rereadEntry: rereadEntry,
     fileLine: fileLine, homeLine: homeLine, CASE_KEYS: CASE_KEYS, swapLine: swapLine, dropDocValues: dropDocValues, lineIdentity: lineIdentity,
