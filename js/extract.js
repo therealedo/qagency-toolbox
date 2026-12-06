@@ -2032,6 +2032,34 @@
     var known = KIN.concat(KIN_ES).filter(function (k) { return k[0].test(w); })[0];
     return known ? known[1] : KIN_OTHER.test(w) ? "Otro" : "";
   }
+  /* Florida Blue: el titular en su bloque "Personal Details - Nombre,
+     Apellido" y cada dependiente en el suyo, "Dependent - Nombre, Apellido",
+     con sus rótulos. La tabla "Applicant Information" de arriba parte cada
+     nombre en dos líneas, alrededor de la fila de datos. En cada bloque vale
+     el primer valor de cada rótulo. */
+  var PERSON_BLOCK = /^\s*(Personal\s+Details|Dependent)\s+-\s+\S/i;
+  var PERSON_LABEL = /^\s*(First Name|Last Name|Date of Birth|Gender|Relationship to Applicant)\s*:\s*(.*)$/i;
+  function blockPeople(doc) {
+    var rows = [], cur = null;
+    doc.lines.forEach(function (l) {
+      var h = l.match(PERSON_BLOCK);
+      if (h) {
+        cur = { role: /^Dependent/i.test(h[1]) ? "dep" : "titular", v: {} };
+        if (cur.role === "dep" || !rows.some(function (r) { return r.role === "titular"; })) { rows.push(cur); } else { cur = null; }
+        return;
+      }
+      var m = cur && l.match(PERSON_LABEL), k = m && m[1].toLowerCase();
+      if (m && !(k in cur.v)) { cur.v[k] = m[2].trim(); }
+    });
+    return rows.map(function (r) {
+      /* el rótulo ya dice que es un nombre: también uno corto ("Al") */
+      var name = [r.v["first name"], r.v["last name"]].map(function (t) { t = U.collapse(t); return INSURED_PART.test(t) ? t : ""; });
+      if (!name[0] || !name[1]) { return null; }
+      return { role: r.role, name: name.join(" ").toUpperCase(), sex: vSex(r.v.gender || ""), dob: vBirth(r.v["date of birth"] || ""),
+        kin: r.role === "dep" ? insuredKin(r.v["relationship to applicant"]) : "" };
+    }).filter(Boolean);
+  }
+
   function insuredPeople(doc, f) {
     var lines = linesBetween(doc, /^\s*PERSONS\s+TO\s+BE\s+INSURED\b/i, /^\s*\d+\.\s*(Resident|Mailing)\s*Address\b|^\s*\d+\.\s*Phone\b/i);
     var boxed = !lines.length;
@@ -2054,6 +2082,7 @@
       cur = { role: role, name: name, sex: vSex(m[2] || ""), dob: vBirth(m[3]), kin: role === "dep" ? insuredKin(m[4]) : "" };
       rows.push(cur);
     });
+    if (!rows.length) { rows = blockPeople(doc); }
     if (!rows.length) { return; }
     var out = rows.map(function (r) {
       var o = {};
