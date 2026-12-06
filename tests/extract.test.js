@@ -325,6 +325,35 @@ test("Aplicación dental", () => {
   assert.equal(r.fields.tipoPlan, undefined);
 });
 
+test("Aplicación dental de Florida Blue: el titular y cada dependiente salen de sus bloques", () => {
+  const text = [
+    "Application ID: 7-", "200334455667", "Lopez, Marta - XXX-XX-1234", "BlueDental Copayment QF",
+    "Applicant Information",
+    "First, M.I.,    Social Security          Date of              Relationship to    Zip",
+    "Last       Number/ITIN              Birth                 Applicant    Code",
+    "Marta,", "XXX-XX-1234    44   03/15/1982 Female Self           33101", "Lopez Vidal",
+    "Elena,", "XXX-XX-5678    17   07/22/2009 Female Daughter       33101", "Lopez Vidal",
+    "Personal Details", "Personal Details - Marta, Lopez Vidal",
+    "First Name :   Marta", "M.I. :", "Last Name :  Lopez Vidal", "Date of Birth :  03/15/1982", "Gender :  Female",
+    "Home Address", "Street Address :  100 Palm St", "City :  Miami",
+    "Dependent - Elena, Lopez Vidal",
+    "First Name :   Elena", "M.I. :", "Last Name :  Lopez Vidal", "Date of Birth :  07/22/2009", "Gender :  Female",
+    "Relationship to Applicant :  Daughter",
+    "Dependent - Pablo, Lopez Vidal",
+    "First Name :  Al", "Last Name :  Lopez Vidal", "Date of Birth :  01/05/2013", "Gender :  Male",
+    "Relationship to Applicant :  Son",
+    "Other Insurance Information", "Florida Combined Life Insurance Company, Inc.", "Dental"
+  ].join("\n");
+  const r = X.extract(text, "index.pdf", "supp");
+  assert.equal(r.type, "supp_app");
+  assert.deepEqual(r.fields.personas, [
+    { nombre: "MARTA LOPEZ VIDAL", titular: true, dob: "03/15/1982" },
+    { nombre: "ELENA LOPEZ VIDAL", parentesco: "Hijo/a", dob: "07/22/2009", sexo: "a" },
+    { nombre: "AL LOPEZ VIDAL", parentesco: "Hijo/a", dob: "01/05/2013", sexo: "o" }
+  ]);
+  assert.equal(r.fields.dob, "03/15/1982");
+});
+
 test("Aplicación suplementaria: el Application ID partido al final de la línea va entero al Policy #", () => {
   const head = "Florida Combined Life Insurance Company, Inc.\nApplication ID: 7-\n200334455667\nBlueDental Copayment QF\n" +
     "First Name : Marta\nLast Name : Lopez Vidal\nRequested Effective Date: 01/01/2027";
