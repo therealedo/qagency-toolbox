@@ -69,7 +69,7 @@ function build(objs, { packed = [], existing } = {}) {
   return new Uint8Array(Buffer.from(out, "latin1"));
 }
 function report(opts = {}) {
-  const content = pageContent(opts.extra, opts.heads);
+  const content = opts.content || pageContent(opts.extra, opts.heads);
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -120,6 +120,40 @@ test("reporte: los encabezados centrados no cortan el código ni el nombre", asy
   ]);
   assert.deepEqual(R.findRows(rep.rows, { code: "Q10004" }).map((r) => r.n), [4]);
   assert.deepEqual(R.findRows(rep.rows, { name: "Ejemplo, Rosa" }).map((r) => r.n), [3]);
+});
+
+/* En el reporte real, una fila con una celda de dos líneas ("English /" y
+   "Creole", o un Subject largo) lleva el número en medio: la línea de arriba
+   queda a 4.5 puntos del número de su fila y a 13 del de la fila anterior. */
+function centeredRows() {
+  const t = (x, y, s) => `BT /F1 8 Tf ${x} ${y} Td (${esc(s)}) Tj ET\n`;
+  let c = t(40, 760, "JANE TESTER TASKS PENDING - UPDATE 11/22/2026");
+  ["#", "Code", "Full Name", "Date of Birth", "Language", "Subject", "Due Date"].forEach((h, i) => { c += t(COLS[i], 730, h); });
+  const line = (y, cells) => cells.forEach((v, i) => { if (v) { c += t(COLS[i], y, v); } });
+  line(712, ["1", "Q10001", "Testa, Ana", "01/02/1980", "Spanish", "OC Renewal", "11/22/2026"]);
+  line(699, ["", "", "", "", "English /", "", ""]);
+  line(694.5, ["2", "Q10002L", "Prueba, Luis", "03/04/1975", "", "OC Life change", "11/22/2026"]);
+  line(689.5, ["", "", "", "", "Creole", "", ""]);
+  line(676.5, ["", "", "", "", "", "MC Review of the plan", ""]);
+  line(672, ["3", "", "Ejemplo, Rosa", "05/06/1990", "Spanish", "", "11/23/2026"]);
+  line(667.5, ["", "", "", "", "", "and docs", ""]);
+  line(654.5, ["4", "Q10004", "Prueba, Luis", "07/08/1960", "Spanish", "Supp", "11/23/2026"]);
+  return c;
+}
+test("reporte: una fila con el número en medio de dos líneas se queda con las dos", async () => {
+  /* resaltado a mano en Edge sobre la fila 2: una marca por celda, de la
+     línea de arriba a la de abajo */
+  const hl = "<< /Type /Annot /Subtype /Highlight /Rect [36 687.5 600 706] /QuadPoints [36 706 600 706 36 687.5 600 687.5] /C [0.6 0.9 0.4] /CA 0.5 >>";
+  const rep = await R.readReport(pdfjs(), report({ content: centeredRows(), annots: " /Annots [6 0 R]", more: [hl] }));
+  assert.deepEqual(rep.rows.map((r) => [r.n, r.code, r.name, r.marked]), [
+    [1, "Q10001", "Testa, Ana", false], [2, "Q10002L", "Prueba, Luis", true],
+    [3, "", "Ejemplo, Rosa", false], [4, "Q10004", "Prueba, Luis", false]
+  ]);
+  /* cada franja cubre sus líneas y no se mete en la de al lado */
+  const [a, b, c, d] = rep.rows.map((r) => r.rect);
+  assert.ok(a[1] >= b[3] && b[1] >= c[3] && c[1] >= d[3], "sin superponerse");
+  assert.ok(b[3] > 699 && b[1] < 689.5, "la fila 2 va de English / a Creole");
+  assert.ok(c[3] > 676.5 && c[1] < 667.5, "la fila 3 tiene las dos líneas de su Subject");
 });
 
 test("reporte: busca por código Q (con o sin la L) y si no, por el nombre exacto", async () => {
