@@ -421,7 +421,125 @@
     }
   };
 
+  /* ---------------------------------------------------- Cotizaciones --
+     Lo que la presentación de la cotización sabe de cada producto. Agregar
+     un producto es agregar una entrada aquí, sin tocar el código:
+       label      cómo se nombra en las tarjetas y el email
+       nombre     cómo aparece al elegirlo
+       categoria  el título del encabezado: "Su cotización de {categoria} {año}"
+       tono       "marca" (azul, producto principal) u "oro" (complemento)
+       icono      dibujo del bloque "Cómo funciona" (js/quote.js, ICONS)
+       duo        su bloque cuando va combinado con otro producto
+       cubre/paga sus dos bloques cuando va solo
+       filas      beneficios sugeridos para las tarjetas (k: clave, l: etiqueta);
+                  "parteMaxima" se calcula: deducible + coaseguro máximo
+       avisos     los que no pueden faltar en "Bueno saber" (k: clave; si dos
+                  productos comparten la clave, sale una sola vez)
+       legal      frase para el texto legal del pie
+       legalCubre avisos que esa frase ya dice: pueden faltar en "Bueno saber"
+       revision   true si el material necesita revisión de cumplimiento
+     En los textos, {clave} se cambia por el valor de esa fila en la opción
+     preferida: "{deducible}" -> "$7,500". */
+  var QUOTE_CONTACT = { tel: "(239) 205-2047", web: "qagency.org", direccion: "2125 Santa Barbara Blvd, Cape Coral, FL 33991" };
+
+  var AV = {
+    noAca: { k: "noAca", titulo: "No es un plan completo (ACA)", texto: "No cubre todos los beneficios de un plan ACA. Las exclusiones están en los documentos del plan." },
+    preexistentes: { k: "preexistentes", titulo: "Condiciones preexistentes", texto: "Pueden no tener cobertura durante un tiempo. Revise el período en los documentos del plan." },
+    red: { k: "red", titulo: "Use médicos de la red", texto: "Fuera de la red, la cobertura es menor o solo cubre emergencias." },
+    aprobacion: { k: "aprobacion", titulo: "Requiere aprobación médica", texto: "No cancele su cobertura actual hasta recibir la aprobación por escrito." },
+    suplemento: { k: "suplemento", titulo: "Es un suplemento", texto: "Complementa su seguro médico; no lo sustituye." },
+    montosFijos: { k: "montosFijos", titulo: "Paga montos fijos", texto: "Paga una cantidad fija por cada servicio cubierto, no un porcentaje de la factura." },
+    subsidio: { k: "subsidio", titulo: "El subsidio depende de su ingreso", texto: "Si su ingreso cambia, cambian el subsidio y la prima. Reporte los cambios al Marketplace." },
+    fechas: { k: "fechas", titulo: "Fechas de inscripción", texto: "Puede inscribirse en el período abierto o con un evento que califique." },
+    espera: { k: "espera", titulo: "Períodos de espera", texto: "Algunos servicios se cubren después de un tiempo con el plan." },
+    finPlazo: { k: "finPlazo", titulo: "Al terminar el plazo", texto: "La cobertura termina o la prima cambia. Revise las opciones de renovación." },
+    noGarantizados: { k: "noGarantizados", titulo: "Valores no garantizados", texto: "Los valores proyectados pueden cambiar; solo los garantizados están asegurados." },
+    noSustituye: { k: "noSustituye", titulo: "No sustituye un seguro médico", texto: "Paga montos fijos por los eventos cubiertos, además de su seguro médico." },
+    exclusionesPais: { k: "exclusionesPais", titulo: "Exclusiones por país", texto: "Algunos países o regiones no tienen cobertura. Revise la lista del plan." },
+    redMedicare: { k: "redMedicare", titulo: "Sus médicos y farmacias", texto: "Confirme que están en la red del plan antes de inscribirse." },
+    recetasMedicare: { k: "recetasMedicare", titulo: "Sus medicamentos", texto: "Confirme que están en la lista de medicamentos del plan." }
+  };
+  var PARTE_MAXIMA = { k: "parteMaxima", l: "Parte máxima*", calc: true,
+    nota: "*Deducible más coaseguro máximo, en gastos cubiertos de la red." };
+
+  var QUOTE_PRODUCTS = [
+    { id: "st", label: "Short term", nombre: "Short term (corto plazo)", categoria: "salud", tono: "marca", icono: "escudo",
+      duo: { titulo: "Short term: para lo grande", texto: "Accidentes, cirugías y hospital. Su parte máxima es {parteMaxima}; después, el plan paga el resto de los gastos cubiertos en la red." },
+      cubre: { titulo: "Qué cubre", texto: "Accidentes, cirugías, hospital y emergencias, en gastos cubiertos de la red." },
+      paga: { titulo: "Qué paga usted", texto: "El deducible de {deducible} y el coaseguro, hasta su parte máxima de {parteMaxima} en gastos cubiertos de la red." },
+      filas: [{ k: "deducible", l: "Deducible" }, PARTE_MAXIMA, { k: "visitas", l: "Visitas al médico" }, { k: "recetas", l: "Recetas" }],
+      avisos: [AV.noAca, AV.preexistentes, AV.red, AV.aprobacion], legal: "" },
+    { id: "hpg", label: "HPG", nombre: "HPG / indemnización fija", categoria: "salud", tono: "oro", icono: "billete",
+      duo: { titulo: "HPG: para el día a día", texto: "Le paga cantidades fijas por su chequeo anual, visitas y hospital." },
+      cubre: { titulo: "Qué cubre", texto: "Paga cantidades fijas por su chequeo anual, visitas al médico, emergencias y hospital." },
+      paga: { titulo: "Qué paga usted", texto: "La diferencia entre lo que cuesta el servicio y la cantidad fija que paga el plan." },
+      filas: [{ k: "examen", l: "Examen anual" }, { k: "hospitalDia", l: "Hospital, por día" }, { k: "visita", l: "Visita al médico" }, { k: "emergencia", l: "Emergencia" }],
+      avisos: [AV.suplemento, AV.montosFijos, AV.preexistentes],
+      legal: "HPG es un suplemento que paga montos fijos y no sustituye un seguro médico.", legalCubre: ["suplemento", "montosFijos"] },
+    { id: "aca", label: "ACA", nombre: "ACA / Marketplace", categoria: "salud", tono: "marca", icono: "escudo",
+      duo: { titulo: "ACA: su plan completo", texto: "Cubre los beneficios esenciales de salud, con un máximo de bolsillo de {maxBolsillo}." },
+      cubre: { titulo: "Qué cubre", texto: "Los beneficios esenciales de salud: médicos, hospital, emergencias, recetas, salud mental y preventivos." },
+      paga: { titulo: "Qué paga usted", texto: "El deducible de {deducible} y los copagos, hasta un máximo de bolsillo de {maxBolsillo} en gastos cubiertos de la red." },
+      filas: [{ k: "primaSinSubsidio", l: "Prima sin subsidio" }, { k: "deducible", l: "Deducible" }, { k: "maxBolsillo", l: "Máximo de bolsillo" }, { k: "visita", l: "Visita al médico" }],
+      avisos: [AV.subsidio, AV.red, AV.fechas], legal: "" },
+    { id: "dental", label: "Dental", nombre: "Dental", categoria: "dental", tono: "marca", icono: "diente",
+      duo: { titulo: "Dental", texto: "Limpiezas y exámenes, y ayuda con trabajos básicos y mayores, hasta {maxAnual} al año." },
+      cubre: { titulo: "Qué cubre", texto: "Limpiezas y exámenes preventivos, y trabajos básicos y mayores según el plan." },
+      paga: { titulo: "Qué paga usted", texto: "Su parte de cada servicio. El plan paga hasta {maxAnual} al año." },
+      filas: [{ k: "maxAnual", l: "Máximo anual" }, { k: "preventivo", l: "Preventivo" }, { k: "basico", l: "Básico" }, { k: "mayor", l: "Mayor" }],
+      avisos: [AV.espera, AV.red], legal: "" },
+    { id: "vision", label: "Visión", nombre: "Visión", categoria: "visión", tono: "oro", icono: "ojo",
+      duo: { titulo: "Visión", texto: "Su examen de la vista y ayuda con lentes o monturas." },
+      cubre: { titulo: "Qué cubre", texto: "El examen de la vista y una parte de los lentes, las monturas o los lentes de contacto." },
+      paga: { titulo: "Qué paga usted", texto: "El copago del examen y lo que pase del monto que paga el plan." },
+      filas: [{ k: "examenVista", l: "Examen de la vista" }, { k: "lentes", l: "Lentes" }, { k: "monturas", l: "Monturas" }, { k: "contacto", l: "Lentes de contacto" }],
+      avisos: [AV.espera, AV.red], legal: "" },
+    { id: "vida", label: "Vida", nombre: "Vida", categoria: "vida", tono: "marca", icono: "corazon",
+      duo: { titulo: "Vida: para su familia", texto: "Un beneficio de {beneficio} para su familia si usted fallece." },
+      cubre: { titulo: "Qué cubre", texto: "Paga un beneficio de {beneficio} a sus beneficiarios si usted fallece durante la cobertura." },
+      paga: { titulo: "Qué paga usted", texto: "Su prima mensual durante el plazo de {plazo}." },
+      filas: [{ k: "beneficio", l: "Beneficio" }, { k: "plazo", l: "Plazo" }, { k: "valorEfectivo", l: "Valor en efectivo" }],
+      avisos: [AV.aprobacion, AV.finPlazo, AV.noGarantizados], legal: "" },
+    { id: "accidente", label: "Accidente", nombre: "Accidente (suplementario)", categoria: "protección", tono: "oro", icono: "curita",
+      duo: { titulo: "Accidente: dinero cuando lo necesita", texto: "Le paga montos fijos por lesiones y tratamientos después de un accidente." },
+      cubre: { titulo: "Qué cubre", texto: "Paga montos fijos por emergencias, fracturas, hospital y tratamientos después de un accidente." },
+      paga: { titulo: "Qué paga usted", texto: "Su prima mensual. El dinero se le paga a usted y lo usa como quiera." },
+      filas: [{ k: "evento", l: "Evento" }, { k: "montoPaga", l: "Monto que paga" }, { k: "limite", l: "Límite" }],
+      avisos: [AV.noSustituye], legal: "El seguro de accidente es un suplemento y no sustituye un seguro médico." },
+    { id: "hospital", label: "Hospital", nombre: "Indemnización hospitalaria (suplementario)", categoria: "protección", tono: "oro", icono: "hospital",
+      duo: { titulo: "Hospital: ayuda con su estadía", texto: "Le paga montos fijos si lo ingresan en el hospital." },
+      cubre: { titulo: "Qué cubre", texto: "Paga montos fijos por ingreso y por cada día en el hospital." },
+      paga: { titulo: "Qué paga usted", texto: "Su prima mensual. El dinero se le paga a usted y lo usa como quiera." },
+      filas: [{ k: "evento", l: "Evento" }, { k: "montoPaga", l: "Monto que paga" }, { k: "limite", l: "Límite" }],
+      avisos: [AV.noSustituye], legal: "La indemnización hospitalaria es un suplemento y no sustituye un seguro médico." },
+    { id: "cancer", label: "Cáncer", nombre: "Cáncer (suplementario)", categoria: "protección", tono: "oro", icono: "lazo",
+      duo: { titulo: "Cáncer: apoyo en el tratamiento", texto: "Le paga montos fijos por el diagnóstico y el tratamiento." },
+      cubre: { titulo: "Qué cubre", texto: "Paga montos fijos por el diagnóstico de cáncer y por los tratamientos cubiertos." },
+      paga: { titulo: "Qué paga usted", texto: "Su prima mensual. El dinero se le paga a usted y lo usa como quiera." },
+      filas: [{ k: "evento", l: "Evento" }, { k: "montoPaga", l: "Monto que paga" }, { k: "limite", l: "Límite" }],
+      avisos: [AV.noSustituye], legal: "El seguro de cáncer es un suplemento y no sustituye un seguro médico." },
+    { id: "intl", label: "Internacional", nombre: "Internacional", categoria: "salud internacional", tono: "marca", icono: "globo",
+      duo: { titulo: "Internacional", texto: "Cobertura médica con un límite de {limite} en los países del plan." },
+      cubre: { titulo: "Qué cubre", texto: "Gastos médicos cubiertos en los países del plan, hasta un límite de {limite}." },
+      paga: { titulo: "Qué paga usted", texto: "El deducible de {deducible} y su prima, durante {duracion}." },
+      filas: [{ k: "limite", l: "Límite" }, { k: "deducible", l: "Deducible" }, { k: "paises", l: "Países" }, { k: "duracion", l: "Duración" }],
+      avisos: [AV.preexistentes, AV.exclusionesPais], legal: "" },
+    { id: "medicare", label: "Medicare", nombre: "Medicare", categoria: "Medicare", tono: "marca", icono: "tarjeta", revision: true,
+      duo: { titulo: "Medicare", texto: "Su plan de Medicare, con un máximo de bolsillo de {maxBolsillo}." },
+      cubre: { titulo: "Qué cubre", texto: "Los servicios de su plan de Medicare, con los médicos y las recetas de su red." },
+      paga: { titulo: "Qué paga usted", texto: "Su prima y los copagos, hasta un máximo de bolsillo de {maxBolsillo}." },
+      filas: [{ k: "maxBolsillo", l: "Máximo de bolsillo" }, { k: "medicos", l: "Médicos" }, { k: "recetas", l: "Recetas" }],
+      avisos: [AV.redMedicare, AV.recetasMedicare], legal: "" }
+  ];
+
+  /* titulares de portada para combinaciones conocidas */
+  var QUOTE_COMBOS = [
+    { productos: ["st", "hpg"], titulo: "Protección para lo grande y ayuda para lo diario" },
+    { productos: ["dental", "vision"], titulo: "Su sonrisa y su vista, en buenas manos" }
+  ];
+
   var api = {
+    QUOTE_CONTACT: QUOTE_CONTACT, QUOTE_PRODUCTS: QUOTE_PRODUCTS, QUOTE_COMBOS: QUOTE_COMBOS,
     VERSION: VERSION, UPDATE_URL: UPDATE_URL, HELPER_URL: HELPER_URL, UPDATE_LINK: UPDATE_LINK, TEAM: TEAM, OFFICES: OFFICES, OFFICE_NAMES: OFFICE_NAMES, CARRIERS: CARRIERS, TASKS: TASKS, PAYMENT: PAYMENT,
     TASK_TAGS: TASK_TAGS, OBS_TAGS: OBS_TAGS, TASK_RULES: TASK_RULES, FPL: FPL, CSR_VARIANTS: CSR_VARIANTS,
     CHANNELS: CHANNELS, MODALIDADES: MODALIDADES, LINES: LINES, LINE_TASK_CATS: LINE_TASK_CATS,
