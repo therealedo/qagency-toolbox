@@ -16,6 +16,7 @@
 <link rel="apple-touch-icon" href="assets/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/quote.css">
 </head>
 <body>
 
@@ -38,6 +39,10 @@
     <a href="#tasks" data-view="tasks">
       <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="m4 6 1.5 1.5L8 5M4 13l1.5 1.5L8 12M11 6.5h5M11 13.5h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Tasks
+    </a>
+    <a href="#cotizar" data-view="cotizar">
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4.5 3.5h11v13h-11zM7.5 7h5M7.5 10h5M7.5 13h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Cotizar
     </a>
     <a href="#firmas" data-view="firmas" id="navFirmas" hidden>
       <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3.5 15.5c2-1 3-4.5 4.5-4.5s.5 3 2 3 2-2 3-2 1 1.5 3.5 1.5M4 18h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -404,6 +409,37 @@
     </div>
   </section>
 
+  <!-- ========================================================= COTIZAR -->
+  <!-- La presentación de una cotización para el cliente (2 páginas carta) y su email: js/quote.js y js/quoteview.js -->
+  <section class="view" id="view-cotizar" aria-labelledby="qtTitle" hidden>
+    <div class="qt-view">
+      <div class="qt-form">
+        <div class="qt-intro">
+          <h1 id="qtTitle">Cotizar</h1>
+          <p>Llene los datos de los planes y la presentación se arma sola, con el estilo de Q Agency. Cada número sale de la cotización o del folleto de la aseguradora. Nada de lo escrito se guarda.</p>
+        </div>
+        <div id="qtForm" class="qt-form"></div>
+      </div>
+      <aside class="qt-side" aria-label="Vista previa y email">
+        <div class="qt-actions">
+          <button type="button" class="btn primary" id="qtExport" data-act="export">Exportar PDF</button>
+          <button type="button" class="btn small" data-act="example">Cargar ejemplo</button>
+          <button type="button" class="btn small" data-act="reset">Empezar de nuevo</button>
+        </div>
+        <p class="qt-hint">En la ventana de imprimir, elija «Guardar como PDF». Las páginas ya son carta y sin márgenes.</p>
+        <ul class="qt-check" id="qtCheck" aria-label="Revisión" aria-live="polite"></ul>
+        <div class="qt-frame" id="qtFrame"><div id="qtScaleBox"><div class="qt-scale" id="qtScale"></div></div></div>
+        <div class="card qt-email">
+          <h3>Email para el cliente</h3>
+          <label class="mini"><span>Asunto</span><input type="text" id="qtSubject" readonly></label>
+          <div class="qt-actions qt-add"><button type="button" class="btn small" data-act="copySubject">Copiar asunto</button></div>
+          <label class="mini qt-add"><span>Texto</span><textarea id="qtBody" readonly></textarea></label>
+          <div class="qt-actions qt-add"><button type="button" class="btn small primary" data-act="copyBody">Copiar el email</button></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
   <!-- =========================================================== TASKS -->
   <section class="view" id="view-tasks" aria-labelledby="tasksTitle" hidden>
     <div class="tasks">
@@ -619,6 +655,7 @@
 
 <!-- la hoja de cambios que se imprime: lo único visible al imprimir -->
 <div class="sheet" id="printSheet" aria-hidden="true"></div>
+<div id="printQuote" aria-hidden="true"></div>
 
 <script src="vendor/pdfjs/pdf.min.js"></script>
 <script src="vendor/pdfjs/pdf.worker.min.js"></script>
@@ -627,6 +664,8 @@
 <script src="js/notes.js"></script>
 <script src="js/forms.js"></script>
 <script src="js/sheetpdf.js"></script>
+<script src="js/quote.js"></script>
+<script src="js/quoteview.js"></script>
 <script src="js/report.js"></script>
 <script src="js/extract.js"></script>
 <script src="js/rename.js"></script>

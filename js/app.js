@@ -4767,8 +4767,9 @@
   var currentView = "nota";
 
   function setView(name) {
-    currentView = name === "tasks" ? "tasks" : name === "firmas" && helper.token ? "firmas" : "nota";
+    currentView = name === "tasks" ? "tasks" : name === "cotizar" ? "cotizar" : name === "firmas" && helper.token ? "firmas" : "nota";
     $("view-nota").hidden = currentView !== "nota";
+    $("view-cotizar").hidden = currentView !== "cotizar";
     $("view-tasks").hidden = currentView !== "tasks";
     $("view-firmas").hidden = currentView !== "firmas";
     document.body.dataset.view = currentView;
@@ -4777,11 +4778,12 @@
     });
     if (currentView === "tasks") { renderTasks(); }
     else if (currentView === "firmas") { renderFirmas(); checkHelper(); }
+    else if (currentView === "cotizar") { window.QA.quoteView.show(); }
     else { markRail(); }
     window.scrollTo(0, 0);
   }
 
-  function viewFromHash() { var h = location.hash.replace(/^#/, ""); return h === "tasks" || h === "firmas" ? h : "nota"; }
+  function viewFromHash() { var h = location.hash.replace(/^#/, ""); return h === "tasks" || h === "firmas" || h === "cotizar" ? h : "nota"; }
 
   /* -------------------------------------------------------------- ajustes */
 
@@ -5655,7 +5657,7 @@
     window.addEventListener("hashchange", function () { setView(viewFromHash()); });
     window.addEventListener("storage", syncSettingsFrom);
     window.addEventListener("beforeunload", function (e) {
-      if (hasClientData() && S.dirty) { e.preventDefault(); e.returnValue = ""; }
+      if ((hasClientData() && S.dirty) || window.QA.quoteView.hasData()) { e.preventDefault(); e.returnValue = ""; }
     });
   }
 
@@ -5698,6 +5700,10 @@
         pickNetDir(b.dataset.netDirPick).catch(function (err) { if (!err || err.name !== "AbortError") { toast("No se pudo usar esa carpeta."); } });
       }
       if (b.dataset.netDirClear) { clearNetDir(b.dataset.netDirClear); }
+    });
+    window.QA.quoteView.init({
+      toast: toast, copyText: copyText, flashButton: flashButton,
+      agente: function () { var m = memberByName(settings.autor); return m ? m.name : ""; }
     });
     refresh();
     setView(viewFromHash());

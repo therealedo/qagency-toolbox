@@ -21,7 +21,8 @@ test("la copia local (sw.js) lleva la misma versión y archivos que existen", ()
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
   (html.match(/(?:src|href)="(?!#|data:|qagency-toolbox-update:)([^"]+)"/g) || []).map((m) => m.replace(/^.*?="|"$/g, ""))
     .forEach((f) => assert.ok(shell.includes(f), f + " no está en SHELL"));
-  const css = fs.readFileSync(path.join(root, "css/app.css"), "utf8");
+  /* y lo que piden las hojas de estilos (las fuentes) */
+  const css = ["css/app.css", "css/quote.css"].map((f) => fs.readFileSync(path.join(root, f), "utf8")).join("\n");
   (css.match(/url\("\.\.\/([^"]+)"\)/g) || []).map((m) => m.replace(/^url\("\.\.\/|"\)$/g, ""))
     .forEach((f) => assert.ok(shell.includes(f), f + " no está en SHELL"));
 });

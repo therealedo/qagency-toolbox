@@ -288,6 +288,17 @@ The strip under the top bar holds the day's task report from Cliq (`<NAME> TASKS
 - **Deshacer** removes the last highlight. The ✕ stops using the report.
 - The highlights are added at the end of the PDF without changing anything else, so the file can go back to Cliq as is. The first highlight asks the browser for permission to save the file; after Chrome restarts, **Permitir que se guarde** asks again. If the report is open in another program the save can fail: close it and try again. Chrome and Edge only.
 
+### Quotes for the client (Cotizar)
+
+The **Cotizar** tab, next to Nota and Tasks, makes the client's quote presentation: two letter pages in the agency's fixed style (Outfit font, brand blues and gold, the Q Agency shield) and the email that goes with it. It is plain code, not AI: the agent types what the carrier's quote and brochure say, and nothing is invented or estimated.
+
+- **Products.** Up to 3 combined (Short term + HPG, dental + vision…): Short term, HPG, ACA, dental, vision, life, accident, hospital indemnity, cancer, international and Medicare. Each product brings its suggested benefit rows, its "how it works" text, its legal line and the warnings that cannot be missing. They live in `js/config.js` (`QUOTE_PRODUCTS`): adding a product is adding an entry there.
+- **Options.** 1 to 3 (Económica, Preferida, Amplia), exactly one preferred. Monthly total = premiums + mandatory monthly fees (memberships); one-time fees are listed apart and never added. Parte máxima = deductible + max coinsurance, in-network covered expenses only, when the agent leaves that row empty. Texts can use `{deducible}`, `{parteMaxima}`… to show the preferred option's value.
+- **Current alternatives.** With a price, they add the cost bars (cost ÷ highest × 80%, from zero) and up to two savings on the cover, with the note that coverages are not equivalent. Biweekly is cost × 26 ÷ 12 (twice a month is × 2). Without alternatives, the bars are left out: a module that does not apply is removed, never filled.
+- **Review list.** Shows what is missing; a second preferred option, a missing premium or a `{value}` the preferred option lacks blocks **Exportar PDF**. Medicare reminds that the material needs compliance review before it is sent.
+- **Exportar PDF** prints only the two pages on letter sheets with no margins; choose **Guardar como PDF**. A page that would not fit is scaled down to one sheet. **Copiar asunto** and **Copiar el email** copy the email, whose prices come from the same numbers as the pages. **Cargar ejemplo** fills invented data.
+- Nothing typed in Cotizar is saved.
+
 ## What it reads
 
 A document only fills what is empty or what a weaker document filled; what you type or correct is never overwritten. Three rules keep documents from mixing:
@@ -359,8 +370,11 @@ The reader was built against the sample documents in `samples/` (all data fictit
 ```
 index.html              the page (works opened from disk or served)
 css/app.css             styles, light and dark
+css/quote.css           the client quote's fixed style and the Cotizar tab
 js/config.js            catalogs: team, offices, carriers, tasks, situations and their wording
 js/notes.js             builds the note, task and report (pure functions)
+js/quote.js             the client quote: totals, modules, the two pages and the email (pure functions)
+js/quoteview.js         the Cotizar tab: form, preview, PDF export
 js/forms.js             Consent and SOA: template choice, PDF field values, Cliq line, signing link, API send payload
 js/extract.js           recognises documents and pulls the fields out
 js/report.js            daily task report: reads its rows and adds highlights to the same PDF
@@ -371,7 +385,7 @@ sw.js                   offline copy when hosted
 manifest.webmanifest    install metadata when hosted
 vendor/pdfjs/           PDF.js 3.11.174 (Apache-2.0)
 vendor/tesseract/       tesseract.js-core 7.0.0 and the spa/eng models (Apache-2.0)
-vendor/fonts/           Inter and JetBrains Mono (OFL-1.1)
+vendor/fonts/           Inter, JetBrains Mono and Outfit (OFL-1.1)
 vendor/forms/           the agency's Consent and SOA templates, as scripts
 samples/                fictitious PDFs for demos and testing
 tests/                  unit tests (node --test)

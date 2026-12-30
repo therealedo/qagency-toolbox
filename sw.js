@@ -6,18 +6,21 @@
    datos de los clientes nunca salen de la página. */
 "use strict";
 
-const VERSION = "1.34.11";
+const VERSION = "1.34.12";
 const CACHE = "qa-toolbox-" + VERSION;
 const SHELL = [
   "./",
   "index.html",
   "manifest.webmanifest",
   "css/app.css",
+  "css/quote.css",
   "js/config.js",
   "js/util.js",
   "js/notes.js",
   "js/forms.js",
   "js/sheetpdf.js",
+  "js/quote.js",
+  "js/quoteview.js",
   "js/report.js",
   "js/extract.js",
   "js/rename.js",
@@ -37,6 +40,7 @@ const SHELL = [
   "vendor/forms/soa-en.js",
   "vendor/fonts/inter-latin-wght-normal.woff2",
   "vendor/fonts/jetbrains-mono-latin-wght-normal.woff2",
+  "vendor/fonts/outfit-latin-wght-normal.woff2",
   "assets/mark.png",
   "assets/icon-16.png",
   "assets/icon-32.png",
