@@ -443,8 +443,8 @@
   var QUOTE_CONTACT = { tel: "(239) 205-2047", web: "qagency.org", direccion: "2125 Santa Barbara Blvd, Cape Coral, FL 33991" };
 
   var AV = {
-    noAca: { k: "noAca", titulo: "No es un plan completo (ACA)", texto: "No cubre todos los beneficios de un plan ACA. Las exclusiones están en los documentos del plan." },
-    preexistentes: { k: "preexistentes", titulo: "Condiciones preexistentes", texto: "Pueden no tener cobertura durante un tiempo. Revise el período en los documentos del plan." },
+    noAca: { k: "noAca", titulo: "No es un plan completo (ACA)", texto: "No cubre todos los beneficios de un plan ACA. Revise las exclusiones." },
+    preexistentes: { k: "preexistentes", titulo: "Condiciones preexistentes", texto: "Pueden no tener cobertura durante un tiempo. Revise el período del plan." },
     red: { k: "red", titulo: "Use médicos de la red", texto: "Fuera de la red, la cobertura es menor o solo cubre emergencias." },
     aprobacion: { k: "aprobacion", titulo: "Requiere aprobación médica", texto: "No cancele su cobertura actual hasta recibir la aprobación por escrito." },
     suplemento: { k: "suplemento", titulo: "Es un suplemento", texto: "Complementa su seguro médico; no lo sustituye." },
@@ -475,7 +475,7 @@
       paga: { titulo: "Qué paga usted", texto: "La diferencia entre lo que cuesta el servicio y la cantidad fija que paga el plan." },
       filas: [{ k: "examen", l: "Examen anual" }, { k: "hospitalDia", l: "Hospital, por día" }, { k: "visita", l: "Visita al médico" }, { k: "emergencia", l: "Emergencia" }],
       avisos: [AV.suplemento, AV.montosFijos, AV.preexistentes],
-      legal: "HPG es un suplemento que paga montos fijos y no sustituye un seguro médico.", legalCubre: ["suplemento", "montosFijos"] },
+      legal: "HPG es un suplemento de montos fijos y no sustituye un seguro médico.", legalCubre: ["suplemento", "montosFijos"] },
     { id: "aca", label: "ACA", nombre: "ACA / Marketplace", categoria: "salud", tono: "marca", icono: "escudo",
       duo: { titulo: "ACA: su plan completo", texto: "Cubre los beneficios esenciales de salud, con un máximo de bolsillo de {maxBolsillo}." },
       cubre: { titulo: "Qué cubre", texto: "Los beneficios esenciales de salud: médicos, hospital, emergencias, recetas, salud mental y preventivos." },

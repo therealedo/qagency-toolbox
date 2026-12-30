@@ -1,0 +1,158 @@
+/* Q Agency Toolbox — la cotización para el cliente.
+   1. El documento (.qt-doc): el estilo fijo de la cotización aprobada, dos
+      páginas carta. Todo va con el prefijo qt- y colores propios, para que
+      no lo cambien los estilos ni el tema oscuro de la herramienta.
+   2. La vista Cotizar: el formulario y la vista previa. */
+
+@font-face {
+  font-family: "Outfit Variable";
+  font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("../vendor/fonts/outfit-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+/* ------------------------------------------------------------ documento */
+
+.qt-doc {
+  --oscuro: #071B4D; --marca: #0F4FBF; --brillo: #2A8BF2; --suave: #EDF4FF;
+  --oro: #C9A03A; --oro-claro: #F3DC8B;
+  --texto: #16233B; --gris: #56657D; --linea: #D5DFEE;
+  color: var(--texto);
+  font: 400 15px/1.42 "Outfit Variable", Outfit, "Segoe UI", Helvetica, Arial, sans-serif;
+  color-scheme: light;
+}
+.qt-doc *, .qt-doc *::before, .qt-doc *::after { box-sizing: border-box; margin: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+.qt-doc .qt-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.qt-doc .qt-page { width: 816px; min-height: 1046px; background: #fff; display: flex; flex-direction: column; overflow: hidden; page: qtcarta; }
+.qt-doc .qt-cuerpo { padding: 26px 54px; display: flex; flex-direction: column; justify-content: space-between; gap: 22px; flex: 1; }
+.qt-doc h2 { font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--oscuro); margin-bottom: 14px; }
+.qt-doc p { font-size: inherit; }
+.qt-doc .qt-filete { height: 4px; background: linear-gradient(90deg, var(--oro), var(--oro-claro) 60%, var(--oro)); }
+
+/* Encabezado y portada */
+.qt-doc .qt-cabeza { display: flex; justify-content: space-between; align-items: center; padding: 16px 54px; }
+.qt-doc .qt-logo { display: flex; align-items: center; gap: 14px; color: #000; }
+.qt-doc .qt-cabeza p { text-align: right; font-size: 14px; color: var(--gris); }
+.qt-doc .qt-cabeza p b { display: block; font-size: 17px; color: var(--oscuro); }
+.qt-doc .qt-hero { background: linear-gradient(125deg, var(--oscuro) 0%, var(--marca) 65%, var(--brillo) 100%); color: #fff; padding: 30px 54px 34px; position: relative; overflow: hidden; }
+.qt-doc .qt-hero .qt-fondo { position: absolute; right: -50px; top: -46px; width: 330px; opacity: .1; }
+.qt-doc .qt-hero h1 { font-size: 42px; font-weight: 800; line-height: 1.06; margin-bottom: 10px; max-width: 540px; position: relative; color: #fff; }
+.qt-doc .qt-hero .qt-sub { font-size: 17px; max-width: 500px; position: relative; }
+.qt-doc .qt-oferta { display: flex; gap: 14px; margin-top: 24px; position: relative; }
+.qt-doc .qt-precio { background: #fff; color: var(--oscuro); border-radius: 16px; border-bottom: 5px solid var(--oro); padding: 16px 24px; flex: 1.4; }
+.qt-doc .qt-precio small { display: block; font-size: 14.5px; font-weight: 600; color: var(--marca); }
+.qt-doc .qt-precio strong { font-size: 54px; font-weight: 800; line-height: 1.05; }
+.qt-doc .qt-precio em { font-style: normal; font-size: 17px; color: var(--gris); }
+.qt-doc .qt-menos { flex: 1; border: 1.5px solid rgba(255, 255, 255, .45); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; justify-content: center; }
+.qt-doc .qt-menos b { font-size: 32px; font-weight: 800; line-height: 1.1; }
+.qt-doc .qt-menos span { font-size: 14px; line-height: 1.3; }
+
+/* Cómo funciona */
+.qt-doc .qt-duo { display: grid; align-items: center; gap: 8px; }
+.qt-doc .qt-plan { background: var(--suave); border-radius: 16px; padding: 20px; height: 100%; }
+.qt-doc .qt-plan.qt-fijo { background: #FBF6E6; }
+.qt-doc .qt-plan svg { width: 42px; height: 42px; margin-bottom: 8px; }
+.qt-doc .qt-plan h3 { font-size: 20px; font-weight: 700; color: var(--oscuro); line-height: 1.2; margin-bottom: 5px; }
+.qt-doc .qt-signo { font-size: 34px; font-weight: 700; color: var(--oro); text-align: center; }
+
+/* Barras */
+.qt-doc .qt-barra { display: grid; grid-template-columns: 176px 1fr; align-items: center; gap: 12px; margin-bottom: 9px; font-size: 16px; }
+.qt-doc .qt-pista { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.qt-doc .qt-pista i { display: block; height: 28px; border-radius: 0 7px 7px 0; background: #C2CCDA; }
+.qt-doc .qt-barra.qt-si { font-weight: 700; color: var(--marca); }
+.qt-doc .qt-barra.qt-si i { background: linear-gradient(90deg, var(--marca), var(--brillo)); }
+.qt-doc .qt-barra.qt-si .qt-pista { font-size: 21px; font-weight: 800; }
+.qt-doc .qt-nota { font-size: 13px; color: var(--gris); line-height: 1.35; margin-top: 10px; }
+
+/* Opciones */
+.qt-doc .qt-opciones { display: grid; gap: 14px; align-items: center; }
+.qt-doc .qt-opciones.qt-una { max-width: 360px; }
+.qt-doc .qt-op { border: 1.5px solid var(--linea); border-radius: 16px; padding: 18px 16px; }
+.qt-doc .qt-op h3 { font-size: 19px; font-weight: 700; color: var(--oscuro); }
+.qt-doc .qt-op .qt-p { font-size: 32px; font-weight: 800; color: var(--oscuro); line-height: 1.15; }
+.qt-doc .qt-op .qt-p small { font-size: 14px; font-weight: 400; color: var(--gris); }
+.qt-doc .qt-chip { background: var(--suave); border-radius: 9px; padding: 7px 10px; margin-top: 8px; font-size: 13.5px; line-height: 1.3; }
+.qt-doc .qt-chip.qt-fijo { background: #FBF6E6; }
+.qt-doc .qt-chip > span { display: flex; justify-content: space-between; }
+.qt-doc .qt-chip b { color: var(--oscuro); }
+.qt-doc .qt-filas { margin-top: 12px; }
+.qt-doc .qt-filas div { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; padding: 4px 0; }
+.qt-doc .qt-filas b { color: var(--oscuro); text-align: right; }
+.qt-doc .qt-op.qt-top { background: linear-gradient(160deg, var(--oscuro), var(--marca)); color: #fff; border: 0; border-top: 5px solid var(--oro); padding: 20px; }
+.qt-doc .qt-op.qt-top h3, .qt-doc .qt-op.qt-top .qt-p, .qt-doc .qt-op.qt-top .qt-p small, .qt-doc .qt-op.qt-top b { color: #fff; }
+.qt-doc .qt-op.qt-top .qt-p { font-size: 40px; }
+.qt-doc .qt-op.qt-top .qt-chip { background: rgba(255, 255, 255, .14); }
+.qt-doc .qt-op.qt-top .qt-filas div { font-size: 15px; }
+.qt-doc .qt-sello { display: inline-block; background: linear-gradient(90deg, var(--oro-claro), #E2BE58); color: var(--oscuro); font-weight: 700; font-size: 14px; padding: 3px 12px; border-radius: 20px; margin-bottom: 8px; }
+
+/* Razones y avisos */
+.qt-doc .qt-razones { display: grid; gap: 18px; }
+.qt-doc .qt-razones > div { border-top: 3px solid var(--oro); padding-top: 9px; }
+.qt-doc .qt-razones b, .qt-doc .qt-saber b { display: block; font-size: 16.5px; line-height: 1.25; color: var(--oscuro); margin-bottom: 2px; }
+.qt-doc .qt-razones p, .qt-doc .qt-saber p { font-size: 14.5px; line-height: 1.35; }
+.qt-doc .qt-saber { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 26px; }
+.qt-doc .qt-saber > div { display: grid; grid-template-columns: 32px 1fr; gap: 12px; }
+.qt-doc .qt-saber svg { width: 32px; height: 32px; }
+
+/* Contacto y legal */
+.qt-doc .qt-contacto { background: var(--oscuro); color: #fff; padding: 16px 54px; display: flex; align-items: center; gap: 16px; }
+.qt-doc .qt-contacto .qt-txt { flex: 1; }
+.qt-doc .qt-contacto .qt-txt b { font-size: 21px; font-weight: 700; display: block; line-height: 1.25; }
+.qt-doc .qt-contacto .qt-txt span { font-size: 13.5px; }
+.qt-doc .qt-contacto .qt-tel { font-size: 28px; font-weight: 800; }
+.qt-doc .qt-legal { font-size: 11.5px; color: var(--gris); padding: 10px 54px 12px; line-height: 1.35; }
+
+/* Imprimir: cada página en una hoja carta, sin márgenes */
+#printQuote { display: none; }
+@media print {
+  @page qtcarta { size: letter; margin: 0; }
+  body.printing-quote { background: #FFFFFF !important; }
+  body.printing-quote > *:not(#printQuote) { display: none !important; }
+  body.printing-quote #printQuote { display: block; }
+  body.printing-quote .qt-page { break-after: page; }
+  body.printing-quote .qt-page:last-of-type { break-after: auto; }
+}
+
+/* ------------------------------------------------------- vista Cotizar */
+
+body[data-view="cotizar"] #btnNew, body[data-view="cotizar"] .dock { display: none !important; }
+.qt-view { display: grid; grid-template-columns: minmax(380px, 1fr) minmax(0, 1.1fr); gap: 20px; max-width: 1500px; margin: 0 auto; padding: 24px 24px 96px; align-items: start; }
+.qt-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.qt-intro h1 { font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+.qt-intro p { color: var(--ink-3); font-size: 13.5px; margin-top: 4px; }
+.qt-form .card h3 { font-size: 16px; font-weight: 700; margin-bottom: 10px; }
+.qt-form .card h4 { font-size: 13px; font-weight: 700; margin: 12px 0 6px; color: var(--ink-2); }
+.qt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.qt-grid .qt-wide { grid-column: 1 / -1; }
+.qt-form textarea { min-height: 56px; }
+.qt-form .mini input, .qt-form .mini select, .qt-form .mini textarea { width: 100%; }
+.qt-products { display: flex; flex-wrap: wrap; gap: 6px; }
+.qt-products label { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; cursor: pointer; background: var(--surface); }
+.qt-products label.on { border-color: var(--btn); background: var(--brand-soft); font-weight: 600; }
+.qt-products input { margin: 0; }
+.qt-option { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 10px; }
+.qt-option.pref { border-color: var(--btn); box-shadow: 0 0 0 1px var(--btn); }
+.qt-option-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.qt-option-head strong { flex: 1; font-size: 14px; }
+.qt-option-head label { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; }
+.qt-row { display: grid; grid-template-columns: 1fr 110px 28px; gap: 6px; align-items: end; margin-top: 6px; }
+.qt-row.qt-row3 { grid-template-columns: 1.2fr 1fr 1fr 28px; }
+.qt-row .icon-btn { height: 32px; }
+.qt-add { margin-top: 8px; }
+.qt-total { margin-top: 8px; font-size: 13px; color: var(--ink-2); }
+.qt-total b { font-size: 15px; }
+.qt-check { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.qt-check li { padding: 6px 10px; border-radius: 8px; background: var(--inset); }
+.qt-check li.error { background: var(--warn-soft); border-left: 3px solid var(--danger); font-weight: 600; }
+.qt-check li.ok { background: var(--ok-soft); }
+.qt-side { position: sticky; top: 72px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.qt-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.qt-frame { background: #DFE5EE; border-radius: 12px; padding: 12px; overflow: hidden; max-height: calc(100vh - 230px); overflow-y: auto; }
+.qt-scale { transform-origin: top left; }
+.qt-frame .qt-page { margin: 0 0 16px; box-shadow: 0 2px 10px rgba(7, 27, 77, .15); }
+.qt-frame .qt-page:last-child { margin-bottom: 0; }
+.qt-email textarea { min-height: 220px; font-size: 13px; }
+.qt-hint { font-size: 12px; color: var(--ink-3); margin-top: 4px; }
+@media (max-width: 1000px) {
+  .qt-view { grid-template-columns: minmax(0, 1fr); padding: 16px 16px 96px; }
+  .qt-side { position: static; }
+}
