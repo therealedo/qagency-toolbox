@@ -17,11 +17,13 @@ Branch: `claude/quote-generator-668f42`. Delivery: parent session opens the PR, 
 
 ## Tasks
 
-- T1 (S2-S4, S6, S8): `js/quote.js` model, calculations, HTML and email + product config + tests. Route: inline.
-- T2 (S1, S5, S7): `css/quote.css`, Outfit font, `js/quoteview.js` UI, view wiring, print, build/sw. Route: inline.
-- T3 (S5): browser verification with invented data. Route: inline.
+- T1 (S2-S4, S6, S8): `js/quote.js` model, calculations, HTML and email + product config + tests. Route: inline. Done: e97ad34, a6e03ef.
+- T2 (S1, S5, S7): `css/quote.css`, Outfit font, `js/quoteview.js` UI, view wiring, print, build/sw. Route: inline. Done: 6775a78, docs in the last commit.
+- T3 (S5): browser verification with invented data. Route: inline. Headless Edge (CDP) done; browser pane check pending the user's approval.
 
 ## Log
 
 - L1 (2026-12-30): Task from parent session: build a quote presentation generator as a coded feature; match the approved example; data model + pure render; UI; email; real logo; tests; verify in browser; commit; tell the parent it's ready.
 - L2: Plan approved by the user (print CSS route, Outfit vendored from fontsource, OFL-1.1).
+- L3: Logo: `assets/logo.png` is the stacked (vertical) logo, unreadable at header size; used the repo's real shield `assets/mark.svg` plus the example's vector wordmark, which matches the approved PDF.
+- L4: Evidence: `npm test` 629 pass. Headless Edge print of the example: 2 letter pages matching the approved PDF (page 2 scaled to 0.989 by the fit). Headless CDP run of the app: example, typing, preferred switch, product add/remove, biweekly, dental single-product flow, export title and 2 pages; no console errors. Build inlines Outfit and the new scripts (dist restored, not committed).
