@@ -72,6 +72,22 @@
       .map(function (it) { return String(it.str).trim(); }).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   }
 
+  /* El código y el nombre: lo que hay entre el número de la fila y la fecha
+     de nacimiento. No se cortan por la posición de los encabezados: el
+     reporte puede centrarlos sobre su columna («Full Name» queda a la
+     derecha de donde empiezan los nombres, casi bajo «Code»). El código es
+     lo que tiene forma de código (Q12345, Q10002L, L10003); el resto, en su
+     orden, es el nombre. */
+  var CODE_CELL = /^[QL]\d{3,}L?$/i;
+  function codeAndName(items) {
+    var code = "", name = [];
+    items.map(function (it) { return String(it.str).trim(); }).join(" ").split(/\s+/).forEach(function (w) {
+      if (!w) { return; }
+      if (!code && CODE_CELL.test(w)) { code = w; } else { name.push(w); }
+    });
+    return { code: code, name: name.join(" ") };
+  }
+
   function reportRows(pages) {
     var rows = [], head = null;
     (pages || []).forEach(function (pg) {
@@ -90,12 +106,13 @@
         if (cur) { cur.lines.push(ls[i]); }
       }
       pageRows.forEach(function (r, k) {
-        var all = [];
+        var all = [], num = r.lines[0].items[0];
         r.lines.forEach(function (l) { all = all.concat(l.items); });
         var top = Math.max.apply(null, all.map(function (it) { return it.y + (it.h || 8) * 0.8; }));
         var bottom = Math.min.apply(null, all.map(function (it) { return it.y - (it.h || 8) * 0.25; }));
-        r.code = cellText(all, h.code, h.name).replace(/\s+/g, "");
-        r.name = cellText(all, h.name, h.after);
+        var cn = codeAndName(all.filter(function (it) { return it !== num && it.x < h.after - 2; }));
+        r.code = cn.code;
+        r.name = cn.name;
         /* la fecha de nacimiento distingue a dos personas con el mismo nombre */
         r.dob = cellText(all, h.after, h.afterDob);
         /* como el resaltado a mano de Edge: el alto del texto de la fila
@@ -125,7 +142,7 @@
   /* lo que escribe el agente a mano: un código Q o «Apellido, Nombre» */
   function parseQuery(text) {
     var t = String(text || "").trim();
-    /* Q10004, Q4097L, L0534 o solo los números (se les pone la Q) */
+    /* Q10004, Q10002L, L10003 o solo los números (se les pone la Q) */
     return /^[QL]?\s*\d{3,}\s*L?$/i.test(t) ? { code: /^[QL]/i.test(t) ? t : "Q" + t } : { name: t };
   }
 
