@@ -38,21 +38,6 @@
     o[keys[keys.length - 1]] = value;
   }
 
-  /* Cambiar los productos conserva lo escrito de los que siguen */
-  function setProducts(ids) {
-    var fresh = Q.blankInput(ids);
-    q.productos = fresh.productos;
-    q.opciones.forEach(function (o) {
-      o.componentes = q.productos.map(function (id) {
-        return (o.componentes || []).filter(function (c) { return c.producto === id; })[0] || { producto: id, plan: "", prima: "" };
-      });
-    });
-    q.filas = fresh.filas;
-    var custom = (q.avisos || []).filter(function (a) { return /^custom/.test(a.k || ""); });
-    q.avisos = fresh.avisos.concat(custom);
-    q.duo = {};
-  }
-
   /* ------------------------------------------------------- el formulario */
 
   function field(label, path, opts) {
@@ -430,8 +415,7 @@
         if (t.checked) { ids.push(t.dataset.product); }
         /* en el orden de la configuración: el producto principal primero */
         ids = C.QUOTE_PRODUCTS.map(function (p) { return p.id; }).filter(function (id) { return ids.indexOf(id) >= 0; });
-        if (!q.opciones.length) { q.opciones = Q.blankInput(ids).opciones; }
-        setProducts(ids); dirty = true; renderForm(); return;
+        q = Q.changeProducts(q, ids); dirty = true; renderForm(); return;
       }
       if (t.id === "qtRowPick" && t.value) {
         var k = t.value === "custom" ? "custom" + Date.now() : t.value;

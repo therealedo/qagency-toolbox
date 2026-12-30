@@ -139,6 +139,33 @@
     };
   }
 
+  /* Cambiar los productos de una cotización ya empezada, sin perder lo
+     escrito: las primas y planes de los productos que siguen, las etiquetas
+     y los avisos que el agente cambió o apagó, y los que agregó. */
+  function changeProducts(input, ids) {
+    var q = JSON.parse(JSON.stringify(input || blankInput([])));
+    var fresh = blankInput(ids);
+    q.productos = fresh.productos;
+    if (!(q.opciones || []).length) { q.opciones = fresh.opciones; }
+    q.opciones.forEach(function (o) {
+      o.componentes = q.productos.map(function (id) {
+        return (o.componentes || []).filter(function (c) { return c.producto === id; })[0] || { producto: id, plan: "", prima: "" };
+      });
+    });
+    var oldRows = q.filas || [];
+    q.filas = fresh.filas.map(function (f) {
+      return oldRows.filter(function (x) { return x.k === f.k; })[0] || f;
+    }).concat(oldRows.filter(function (x) { return /^custom/.test(x.k || ""); }));
+    var oldAv = q.avisos || [];
+    q.avisos = fresh.avisos.map(function (a) {
+      return oldAv.filter(function (x) { return x.k === a.k; })[0] || a;
+    }).concat(oldAv.filter(function (x) { return /^custom/.test(x.k || ""); }));
+    var duo = q.duo || {};
+    q.duo = {};
+    q.productos.forEach(function (id) { if (duo[id]) { q.duo[id] = duo[id]; } });
+    return q;
+  }
+
   /* -------------------------------------------------------------- modelo */
 
   function text(v) { return U.collapse(v); }
@@ -572,7 +599,8 @@
       { titulo: "Su chequeo, desde el día 1", texto: "HPG paga por el examen anual y hasta dos análisis preventivos." },
       { titulo: "Un plan apoya al otro", texto: "Por 3 días de hospital cubiertos, HPG pagaría $15,000: el doble de su deducible." }
     ];
-    q.avisos = q.avisos.filter(function (a) { return ["noAca", "preexistentes", "red", "aprobacion"].indexOf(a.k) >= 0; });
+    /* el texto legal de HPG ya dice que es un suplemento de montos fijos */
+    q.avisos.forEach(function (a) { a.incluir = ["noAca", "preexistentes", "red", "aprobacion"].indexOf(a.k) >= 0; });
     q.aseguradora = "Golden Rule Insurance Company, una compañía de UnitedHealthcare";
     q.adjuntos = ["La presentación de esta cotización (PDF)", "Los folletos de TriTerm y de HPG"];
     return q;
@@ -583,7 +611,7 @@
     toMonthly: toMonthly, optionTotal: optionTotal, oneTimeTotal: oneTimeTotal, monthlyDiff: monthlyDiff,
     maxOutOfPocket: maxOutOfPocket, barWidth: barWidth, hospitalStay: hospitalStay,
     money: money, moneyShort: moneyShort, moneyWhole: moneyWhole, longDate: longDate,
-    productDefs: productDefs, suggestedRows: suggestedRows, requiredWarnings: requiredWarnings, blankInput: blankInput,
+    productDefs: productDefs, suggestedRows: suggestedRows, requiredWarnings: requiredWarnings, blankInput: blankInput, changeProducts: changeProducts,
     buildQuote: buildQuote, quoteHtml: quoteHtml, quoteEmail: quoteEmail, exampleInput: exampleInput
   };
   root.QA = root.QA || {};

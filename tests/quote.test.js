@@ -248,3 +248,25 @@ test("el email sigue el orden: saludo, preferida, limitaciones, adjuntos, próxi
   order.forEach((s) => { const i = mail.indexOf(s, at + 1); assert.ok(i > at, s); at = i; });
   assert.match(mail, /Las coberturas no son equivalentes\./);
 });
+
+test("cambiar los productos conserva lo escrito de los que siguen", () => {
+  const q = example();
+  q.filas[2].l = "Chequeo anual";
+  q.avisos.find((a) => a.k === "red").texto = "Fuera de la red UnitedHealthcare, solo cubre emergencias.";
+  q.avisos.push({ k: "custom1", titulo: "Visitas virtuales", texto: "A $0 con HPG.", incluir: true });
+  const withDental = Q.changeProducts(q, ["st", "hpg", "dental"]);
+  assert.deepEqual(withDental.productos, ["st", "hpg", "dental"]);
+  assert.deepEqual(withDental.opciones[1].componentes.map((c) => [c.producto, c.plan, c.prima]),
+    [["st", "TriTerm Plan 100 Max", "244.62"], ["hpg", "Preferred 4000", "123.36"], ["dental", "", ""]]);
+  assert.ok(withDental.avisos.some((a) => a.k === "espera"));
+  const back = Q.changeProducts(withDental, ["st", "hpg"]);
+  assert.equal(back.filas.find((f) => f.k === "examen").l, "Chequeo anual");
+  assert.equal(back.avisos.find((a) => a.k === "red").texto, "Fuera de la red UnitedHealthcare, solo cubre emergencias.");
+  assert.ok(back.avisos.some((a) => a.k === "custom1"));
+  assert.ok(!back.avisos.some((a) => a.k === "espera"));
+  /* lo que el agente apagó sigue apagado */
+  assert.equal(back.avisos.find((a) => a.k === "suplemento").incluir, false);
+  assert.equal(Q.buildQuote(back).preferida.total, 382.98);
+  /* el original no cambia */
+  assert.equal(q.productos.length, 2);
+});
