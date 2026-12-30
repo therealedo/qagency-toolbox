@@ -1934,7 +1934,7 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
 (function (root) {
   "use strict";
 
-  var VERSION = "1.34.10";
+  var VERSION = "1.34.11";
   /* De aquí la herramienta instalada lee el número de la última versión (y
      nada más). La política de seguridad de index.html solo permite esta
      dirección, y el actualizador de Windows usa el mismo repositorio. */
@@ -7291,19 +7291,35 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
       var h = headerOf(ls) || head;
       if (!h) { return; }
       head = h;
-      var start = headerOf(ls) ? h.line + 1 : 0, cur = null, pageRows = [];
+      var start = headerOf(ls) ? h.line + 1 : 0, pageRows = [], at = {};
       for (var i = start; i < ls.length; i++) {
-        var its = ls[i].items, first = its[0];
-        var isNew = first && /^\d{1,4}$/.test(String(first.str).trim()) && first.x < h.code - 2;
-        if (isNew) {
-          cur = { page: pg.index, n: +String(first.str).trim(), lines: [] };
-          pageRows.push(cur);
+        var first = ls[i].items[0];
+        if (first && /^\d{1,4}$/.test(String(first.str).trim()) && first.x < h.code - 2) {
+          at[i] = { page: pg.index, n: +String(first.str).trim(), num: first, lines: [ls[i]] };
+          pageRows.push(at[i]);
         }
-        if (cur) { cur.lines.push(ls[i]); }
+      }
+      /* Una fila con una celda de dos líneas ("English /" y "Creole", o un
+         Subject largo) lleva el número en medio: la línea de arriba es suya
+         aunque venga antes del número. Cada línea va con la fila cuyo número
+         le queda más cerca; arriba de la primera fila de la página, solo si
+         está pegada a ella (lo demás es el encabezado de la página). */
+      for (var j = start; j < ls.length; j++) {
+        if (at[j]) { continue; }
+        var prev = null, next = null;
+        for (var p = j - 1; p >= start && !prev; p--) { prev = at[p] || null; }
+        for (var q = j + 1; q < ls.length && !next; q++) { next = at[q] || null; }
+        var up = prev ? prev.num.y - ls[j].y : Infinity, down = next ? ls[j].y - next.num.y : Infinity;
+        var owner = next && down < up && (prev || down <= (next.num.h || 8) * 1.5) ? next : prev;
+        if (owner) { owner.lines.push(ls[j]); }
       }
       pageRows.forEach(function (r, k) {
-        var all = [], num = r.lines[0].items[0];
+        var all = [], num = r.num;
+        r.lines.sort(function (a, b) { return b.y - a.y; });
         r.lines.forEach(function (l) { all = all.concat(l.items); });
+        /* el número de la fila siempre está dentro de la fila que se ve */
+        r.hit = [num.y - (num.h || 8) * 0.25, num.y + (num.h || 8) * 0.8];
+        delete r.num;
         var top = Math.max.apply(null, all.map(function (it) { return it.y + (it.h || 8) * 0.8; }));
         var bottom = Math.min.apply(null, all.map(function (it) { return it.y - (it.h || 8) * 0.25; }));
         var cn = codeAndName(all.filter(function (it) { return it !== num && it.x < h.after - 2; }));
@@ -7613,8 +7629,13 @@ body.starting #view-nota .layout, body.starting .dock { display: none !important
         var rows = reportRows(pages);
         rows.forEach(function (r) {
           r.pageRef = pages[r.page].ref;
-          var mid = (r.rect[1] + r.rect[3]) / 2;
-          r.marked = marks.some(function (m) { return m.page === r.page && m.rect[1] <= mid && m.rect[3] >= mid; });
+          /* una fila está resaltada si un resaltado cubre casi todo su número:
+             así no cuenta la orilla de un resaltado de la fila de al lado */
+          var hit = r.hit, need = (hit[1] - hit[0]) * 0.75;
+          r.marked = marks.some(function (m) {
+            return m.page === r.page && Math.min(m.rect[3], hit[1]) - Math.max(m.rect[1], hit[0]) >= need;
+          });
+          delete r.hit;
         });
         pdf.destroy();
         return { title: reportTitle(text), rows: rows };
