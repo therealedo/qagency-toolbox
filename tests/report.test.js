@@ -24,10 +24,10 @@ const ROWS = [
   ["4", "Q10004", "Prueba, Luis", "07/08/1960", "Spanish", "Supp", "11/23/2026"]
 ];
 function esc(s) { return String(s).replace(/[\\()]/g, "\\$&"); }
-function pageContent(extra) {
+function pageContent(extra, heads) {
   const t = (x, y, s, size) => `BT /F1 ${size || 9} Tf ${x} ${y} Td (${esc(s)}) Tj ET\n`;
   let c = t(40, 760, "JANE TESTER TASKS PENDING - UPDATE 11/22/2026", 12);
-  ["#", "Code", "Full Name", "Date of Birth", "Language", "Subject", "Due Date"].forEach((h, i) => { c += t(COLS[i], 730, h); });
+  ["#", "Code", "Full Name", "Date of Birth", "Language", "Subject", "Due Date"].forEach((h, i) => { c += t((heads || COLS)[i], 730, h); });
   let y = 712;
   ROWS.forEach((r) => {
     let deepest = y;
@@ -69,7 +69,7 @@ function build(objs, { packed = [], existing } = {}) {
   return new Uint8Array(Buffer.from(out, "latin1"));
 }
 function report(opts = {}) {
-  const content = pageContent(opts.extra);
+  const content = pageContent(opts.extra, opts.heads);
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -109,6 +109,19 @@ test("reporte: lee las filas, con el código y el nombre, aunque una fila ocupe 
   assert.deepEqual(rep.rows.map((r) => r.dob), ["01/02/1980", "03/04/1975", "05/06/1990", "07/08/1960"]);
 });
 
+/* El reporte de diciembre de 2026 centra cada encabezado sobre su columna:
+   «Code» empieza a la derecha de los códigos y «Full Name» bastante a la
+   derecha de los nombres, que empiezan casi debajo de «Code». */
+test("reporte: los encabezados centrados no cortan el código ni el nombre", async () => {
+  const rep = await R.readReport(pdfjs(), report({ heads: [40, 70, 190, 286, 355, 470, 543] }));
+  assert.deepEqual(rep.rows.map((r) => [r.n, r.code, r.name, r.dob]), [
+    [1, "Q10001", "Testa, Ana", "01/02/1980"], [2, "Q10002L", "Prueba, Luis", "03/04/1975"],
+    [3, "", "Ejemplo, Rosa", "05/06/1990"], [4, "Q10004", "Prueba, Luis", "07/08/1960"]
+  ]);
+  assert.deepEqual(R.findRows(rep.rows, { code: "Q10004" }).map((r) => r.n), [4]);
+  assert.deepEqual(R.findRows(rep.rows, { name: "Ejemplo, Rosa" }).map((r) => r.n), [3]);
+});
+
 test("reporte: busca por código Q (con o sin la L) y si no, por el nombre exacto", async () => {
   const rows = (await R.readReport(pdfjs(), report())).rows;
   const find = (q) => R.findRows(rows, q).map((r) => r.n);
@@ -123,8 +136,8 @@ test("reporte: busca por código Q (con o sin la L) y si no, por el nombre exact
   assert.deepEqual(R.parseQuery(" q10004 "), { code: "q10004" });
   assert.deepEqual(R.parseQuery("10004"), { code: "Q10004" });
   assert.deepEqual(R.parseQuery("Testa, Ana"), { name: "Testa, Ana" });
-  /* un código que empieza con L (L0534) también es un código, no un nombre */
-  assert.deepEqual(R.parseQuery("L0534"), { code: "L0534" });
+  /* un código que empieza con L (L10003) también es un código, no un nombre */
+  assert.deepEqual(R.parseQuery("L10003"), { code: "L10003" });
   assert.deepEqual(R.parseQuery("l0534"), { code: "l0534" });
 });
 
